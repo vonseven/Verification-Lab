@@ -1,6 +1,12 @@
-# Verification Lab · V1.0 只读测试母版
+# Verification Lab · V1.1 只读测试母版
 
 给产品经理使用的本地测试工作区。Codex 根据需求设计用例，Ego 用于经授权的 PC Web 走查和测试。输出计划、带证据的测试结果和待复核差异。只找问题，不修复业务代码。
+
+**V1.1 增加本地运行记录与跨项目复盘。** 每次执行在批次目录内生成 `events.jsonl` 和 `review.md`。执行前的准入、规划和补记单独保存在 `runs/activity/`。历史副本需要更新框架和适配后才能记录新动作，无法追补旧事件。
+
+> 请按《运行复盘》读取我指定的测试工作区。找出重复异常、人工介入和复用瓶颈，分清项目问题与母版候选，列出证据和验证办法。只提交建议，等我确认再修改。
+
+详见[运行复盘与隐私边界](运行复盘.md)。在本机用 `npm.cmd run insights` 汇总当前工作区，也可以逐个指定多个工作区路径。输出只写到调用方的 `insights/`。不上传、不调用模型、不自动改代码。
 
 ## 第一次使用
 
@@ -57,7 +63,7 @@ Windows 再次打包时，`dist/v1-*/` 下生成全新 ZIP 及对应目录。只
 - 账户、环境和来源精确绑定放在 `.local/projects/<项目>/`，授权资料留在指定位置。项目配置、任务、计划和适配放在 `projects/<项目>/`。涉及真实数据的资料不要提交或打包。建议保留可迁移的脱敏验收依据。
 - 先在授权范围用 Ego 走查，确认实际入口、控件、页面状态、等待条件和查询语义。项目适配的入口接收当前 Ego 的 `page`。通过 [review 与 guarded](src/ego-read.mjs) 复核已审设计摘要、精确页面、静态资源和查询白名单。在项目侧提供 `env.doc`、`env.asset(url,type)`。有查询时还要提供同步 `env.decode({path,method,http,body})` 返回 `{ok,data}`。不得在通用层添加项目路径、状态码或资料。仅批准的安全 GET 静态脚本可作拦截对照。
 - `guarded(page,env,work)` 仅保护受控页面期间可拦截的 HTTP(S) 请求。通过 `work({log,drain,until,responses})` 消费事件，使用条件等待，定期处理暂停的请求。在页面级保护不足、身份不明或无安全对照时停止，不能通过提交写操作试探。优先只读身份，禁止生产、支付和无人值守。
-- [batch](src/evidence.mjs) 为每轮创建独立目录。记录脱敏的 `data.context` 和 `data.network=log`。用 `capture(page,label,mask)` 提供当前视口的遮挡框，先在本机核对脱敏。以 `record(id,ok,actual,metrics,shots)` 逐条保存实测结果。出现差异需附截图并人工复核。完整执行后调用 `finish('complete')`，异常用 `finish('interrupted')`。不得把脚本、登录或环境异常报成业务 Bug。
+- 新项目用 [guardedTrial](src/ego-read.mjs) 自动管理批次、网络摘要、中断和复盘。使用回调提供的页面对象记录常用操作。已有 [batch](src/evidence.mjs) 适配仍支持原接口，需按[接入说明](运行复盘.md)补充操作和异常记录。记录脱敏的 `data.context`。用 `capture(page,label,mask)` 提供当前视口的遮挡框，先在本机核对脱敏。以 `record(id,ok,actual,metrics,shots)` 逐条保存实测结果。出现差异需附截图并人工复核。不得把脚本、登录或环境异常报成业务 Bug。
 - 用 `node scripts/report.mjs 首轮批次目录名 复跑批次目录名` 生成 HTML、Markdown、JSON 和差异清单。只接受同设计、同构建标记的两批完整结果。仅传 `trial-...` 目录名。首轮与复跑都保留，差异不会自动确认为缺陷。无已知缺陷清单时不计算真实检出率。
 
 ## 能力边界

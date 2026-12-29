@@ -1,6 +1,12 @@
 node_modules/
 .local/
 runs/
+/projects/
+insights/
+events.jsonl
+events.jsonl.gz
+observations.json
+review.md
 dist/
 playwright-report/
 test-results/

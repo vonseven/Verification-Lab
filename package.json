@@ -1,12 +1,13 @@
 {
   "name": "verification-lab",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "lab": "node scripts/lab.mjs",
     "report": "node scripts/report.mjs",
     "template": "node scripts/template.mjs",
+    "insights": "node scripts/insights.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
     "check": "npm run test",
     "check:junction": "node --test tests/junction.mjs"

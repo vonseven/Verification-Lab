@@ -1,4 +1,5 @@
-import { InputError, listProjects, requireInput } from '../src/config.mjs'
+import { InputError, listProjects, requireInput, isId } from '../src/config.mjs'
+import { activity } from '../src/activity.mjs'
 import { prepare } from '../src/admission.mjs'
 
 const help = [
@@ -10,6 +11,8 @@ const help = [
   'npm run lab -- preflight <项目标识> <任务标识> [--json]',
   'npm run lab -- intake <项目标识> <任务标识> [--json]',
   'npm run lab -- plan <项目标识> <任务标识> [--json]',
+  'npm run lab -- note <项目标识> <任务标识> <manual|adjust|retry|recovered> <原因代码>',
+  'npm run insights -- [工作区目录...]',
   'intake 索引需求与可选 Feature。plan 核对已整理设计并生成评审包。命令均不登录或执行测试。'
 ].join('\n')
 
@@ -23,12 +26,16 @@ const args = process.argv.slice(2)
 const json = args.at(-1) === '--json'
 if (json) args.pop()
 const [command, project, task] = args
+const start=performance.now()
 try {
   if (!args.length || (command === 'help' && args.length === 1)) {
     console.log(help)
   } else if (command === 'list' && args.length === 1) {
     const projects = listProjects()
     console.log(json ? JSON.stringify({ projects }) : projects.join('\n')||'暂无已配置项目。用 init 建立需求入口，或用 example 查看离线示例。')
+  } else if(command==='note' && args.length===5){
+    activity(project,task,{type:'note',operation:args[3],reason:args[4]})
+    console.log(json?JSON.stringify({status:'recorded',execution_enabled:false}):'已记录本机事件，未执行测试。')
   } else if (command === 'init' && args.length === 3) {
     const {init}=await import('../src/start.mjs')
     const s=init(project,task)
@@ -68,4 +75,11 @@ try {
   if (json) console.log(JSON.stringify({ status: 'rejected', error: message, execution_enabled: false }))
   else console.error('未通过检查。' + message)
   process.exitCode = 1
+} finally {
+  if(args.length===3 && ['init','intake','check','preflight','plan'].includes(command) && isId(project)&&isId(task)){
+    try{
+      activity(project,task,{type:'phase',operation:command,ms:Math.round(performance.now()-start),
+        outcome:process.exitCode===2?'blocked':process.exitCode?'rejected':'ok'})
+    }catch{console.error('本次阶段记录未写入，请检查本机运行目录。');process.exitCode=1}
+  }
 }

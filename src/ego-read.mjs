@@ -1,6 +1,8 @@
 import { prepare } from './admission.mjs'
 import { readBinding, requireInput } from './config.mjs'
 import { plan } from './planning.mjs'
+import { batch } from './evidence.mjs'
+import { reasonOf } from './activity.mjs'
 
 export function review(project, task, approved) {
   const {summary,policy} = prepare(project,task,{preflight:true})
@@ -28,6 +30,25 @@ export function probeScript(env,urls){
     const u=new URL(url)
     return u.origin===origin && !u.username && !u.password && !u.hash && env.asset(url,'Script')===true
   })
+}
+
+// 新适配使用此入口。先开始记录，保护或用例失败也有独立批次。绝不替调用方执行重试。
+export async function guardedTrial(page,env,work,{mode,base}={}){
+  const run=batch(env.design,env.build,base)
+  try {
+    if(mode)run.event('asset',{mode})
+    const observed=run.watch(page)
+    await guarded(page,env,async io=>{
+      run.data.network=io.log
+      await work({...io,run,page:observed})
+    })
+  } catch(error) {
+    if(error.audit)run.data.network=error.audit
+    run.finish('interrupted',reasonOf(error))
+    throw error
+  }
+  run.finish('complete')
+  return run.data.run
 }
 
 // 在当前 Ego 页的请求阶段拒绝未核准的 HTTP 访问。其他页、后台进程和操作系统不在此保护范围。
