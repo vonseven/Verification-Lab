@@ -2,9 +2,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join,relative } from 'node:path'
 import { ROOT, inspect, ensureDir, isId, text, requireInput } from './config.mjs'
 import { publish } from './review.mjs'
+import { workOnly } from './status.mjs'
 
 // 仅建新资料入口。不能用省略的业务预期、账号或地址占位并跳过准入。
 export function init(project, task, base=ROOT){
+  workOnly(base)
   requireInput(isId(project)&&isId(task),'项目或任务标识无效')
   for(const parts of [
     ['projects',project,'requirements',task+'.md'],['projects',project,'requirements',task+'.feature'],

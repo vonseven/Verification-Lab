@@ -6,6 +6,7 @@ import { ROOT, ensureDir, inspect, requireInput } from '../src/config.mjs'
 
 // 仅发行受维护的通用文件。此处不枚举工作区，也不复制真实项目、历史目录和私有设置。
 export const shipped=[
+  'START_HERE.md','src/status.mjs','src/handoff.mjs','tests/handoff.test.mjs',
   'README.md','AGENTS.md','S3测试规划.md','项目接入.md','.gitignore','setup.cmd',
   '运行复盘.md','src/activity.mjs','src/insights.mjs','scripts/insights.mjs','tests/activity.test.mjs',
   'src/admission.mjs','src/config.mjs','src/ego-read.mjs','src/evidence.mjs','src/planning.mjs',
@@ -21,7 +22,7 @@ export const shipped=[
 export function manifest(root=ROOT){
   const lock=JSON.parse(readFileSync(inspect(root,['package-lock.json']),'utf8'))
   const packages=lock.packages,devDependencies={}
-  const clean={name:'verification-lab',version:'1.1.0',private:true,type:'module',
+  const clean={name:'verification-lab',version:'1.2.0',private:true,type:'module',
     scripts:{lab:'node scripts/lab.mjs',report:'node scripts/report.mjs',template:'node scripts/template.mjs',
       insights:'node scripts/insights.mjs',test:'node --test "tests/*.test.mjs"',check:'npm run test','check:junction':'node --test tests/junction.mjs'},
     devDependencies}
@@ -68,7 +69,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $base=(Get-Location).Path
-$zip=[IO.Compression.ZipFile]::Open((Join-Path $base 'Verification-Lab-1.1.0.zip'),'Create')
+$zip=[IO.Compression.ZipFile]::Open((Join-Path $base 'Verification-Lab-1.2.0.zip'),'Create')
 try{
   Get-ChildItem -LiteralPath (Join-Path $base 'Verification-Lab') -Recurse -Force -File | ForEach-Object {
     $entry=$_.FullName.Substring($base.Length+1).Replace('\','/')
@@ -77,7 +78,7 @@ try{
 }finally{$zip.Dispose()}
 `
     execFileSync('powershell.exe',['-NoLogo','-NonInteractive','-NoProfile','-Command',compress],{cwd:dir,windowsHide:true})
-    console.log(relative(ROOT,join(dir,'Verification-Lab-1.1.0.zip')))
+    console.log(relative(ROOT,join(dir,'Verification-Lab-1.2.0.zip')))
   }
   console.log(relative(ROOT,target))
 }

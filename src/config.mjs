@@ -123,7 +123,7 @@ export function listProjects(base = ROOT) {
 // 逐段创建框架目录，结果目录或项目根目录缺失时也可从空目录开始。
 export function ensureDir(base, segments) {
   for(const name of segments){
-    requireInput(isId(name),'非法目录标识')
+    requireInput(name==='.local'||isId(name),'非法目录标识')
     if(!inspect(base,[name],true,true)) {
       try { mkdirSync(join(base,name)) } catch(e) { if(e.code!=='EEXIST')throw e }
     }

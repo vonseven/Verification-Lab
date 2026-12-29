@@ -4,8 +4,11 @@ import { createHash } from 'node:crypto'
 import { ROOT, requireInput, ensureDir, isId } from './config.mjs'
 import { journal } from './activity.mjs'
 import { reviewText } from './insights.mjs'
+import { workOnly } from './status.mjs'
+import { checkpoint } from './handoff.mjs'
 
 export function batch(design,build,base=ROOT){
+  workOnly(base)
   const parent=ensureDir(base,['runs'])
   requireInput(isId(design.project)&&isId(design.task_id),'无效项目或任务')
   const dir=mkdtempSync(join(parent,'trial-'+design.project+'-'+design.task_id+'-'))
@@ -62,6 +65,7 @@ export function batch(design,build,base=ROOT){
     data.end=new Date().toISOString()
     save()
     writeFileSync(join(dir,'review.md'),reviewText(events.rows),{flag:'wx'})
+    if(design.stage==='S3')checkpoint(design.project,design.task_id,base)
   }
   save()
   return {data,save,record,capture,finish,event:events.event,step:events.step,watch:events.watch}

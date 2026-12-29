@@ -3,8 +3,10 @@ import { readBinding, requireInput } from './config.mjs'
 import { plan } from './planning.mjs'
 import { batch } from './evidence.mjs'
 import { reasonOf } from './activity.mjs'
+import { workOnly } from './status.mjs'
 
 export function review(project, task, approved) {
+  workOnly()
   const {summary,policy} = prepare(project,task,{preflight:true})
   const design = plan(project,task)
   requireInput(summary.status === 'binding_checked' && summary.browser === 'ego-browser' &&

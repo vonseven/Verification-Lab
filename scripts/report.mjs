@@ -3,7 +3,10 @@ import { join,basename } from 'node:path'
 import { ROOT, inspect } from '../src/config.mjs'
 import { loadTrial,compare } from '../src/results.mjs'
 import { activity } from '../src/activity.mjs'
+import { workOnly } from '../src/status.mjs'
+import { checkpoint } from '../src/handoff.mjs'
 
+workOnly()
 const [a,b]=process.argv.slice(2)
 const started=performance.now()
 const first=loadTrial(a)
@@ -63,5 +66,6 @@ write('报告.html','<!doctype html><html lang="zh-CN"><meta charset="utf-8"><me
 inputs.map((row,i)=>'<p><a href="'+file(i,'observations.json')+'">'+row[0]+'</a>　'+row.slice(1).map(esc).join('　')+'</p>').join('')+
 '<h2>用例与证据</h2><p>展开查看操作、预期、两轮观测和脱敏实测截图。时间为北京时间。</p><input type="checkbox" id="gap"><label for="gap"> 仅看差异与未覆盖项</label>'+htmlRows+
 '<h2>适用范围</h2><ul>'+limits.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></main></html>')
+checkpoint(first.data.project,first.data.task)
 logReport('ok')
 console.log(basename(dir),t,q,'consistent',r.stable,'issues',issues.length)
