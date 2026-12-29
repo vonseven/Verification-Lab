@@ -1,0 +1,11 @@
+version: "1.0"
+project: library
+name: 馆藏查询（纯需求示例）
+baselines: ["edition-1"]
+scopes:
+  holdings:
+    title: 馆藏查询页面
+    target: web
+    accounts: [reader]
+    reads: []
+browser: ego-browser

@@ -1,0 +1,11 @@
+version: "1.0"
+project: library
+name: 馆藏查询示例
+baselines: ["edition-1"]
+scopes:
+  holdings:
+    title: 馆藏状态查询
+    target: api
+    accounts: [reader]
+    reads:
+      - { method: GET, path: holdings, query: [page] }

@@ -1,0 +1,70 @@
+version: "1.0"
+project: "library"
+task_id: "lookup"
+baseline: "edition-1"
+source_digest: "560700691f20f69a9a1f5af9b63e209e6c6088b4e95cff262b9630eb1ea83e37"
+task_digest: ed7472117b498e679a3dac8d92dc2ef77b7d85f664e1f202d7caa10e4a00f07f
+title: "馆藏查询只读验收"
+objective: "验证同一书号下的馆藏归属、逐册展示、借阅状态和无结果处理。"
+method: ["从自然语言需求中逐句区分确认规则与待定问题。只比较批准的数据清单与网页可见结果。","先验证归属，再核对多册、借阅状态和无结果转换。没有环境时只交付设计。"]
+prerequisites: ["需要读者测试身份、测试站点与已核对的馆藏样本。当前只有需求文档，尚未提供上述条件。"]
+data: ["A 为本馆与他馆均持有的书号。本馆两册 A1 在架、A2 已借出，他馆 B1 在架。Z 为格式有效但无匹配的书号。均为样本代号。"]
+exclusions: ["不登录真实系统，不模拟借出、还书或变更馆藏。"]
+questions: ["书号前后空格应忽略、提示格式错误，还是按原串查询？"]
+trace: [{"rule":"LIB-01","lines":[3]},{"rule":"LIB-02","lines":[4]},{"rule":"LIB-03","lines":[5]},{"rule":"LIB-04","lines":[6]}]
+cases:
+  - id: "L-01"
+    rule: "LIB-01"
+    title: "完整书号与馆别隔离"
+    priority: "P0"
+    origin: "需求"
+    readiness: "待数据"
+    blocker: "需两馆同书号的已核对清单。"
+    setup: "读者属于本馆，A 在两馆均有馆藏。"
+    steps: ["按完整书号 A 查询","遍历所有结果行并比对本馆清单"]
+    expected: "只返回本馆 A1、A2，无他馆 B1 或其他书号。"
+    evidence: "脱敏条码集合与范围差异"
+  - id: "L-02"
+    rule: "LIB-02"
+    title: "同一书号的两册逐行显示"
+    priority: "P1"
+    origin: "需求"
+    readiness: "待数据"
+    blocker: "需本馆多册样本。"
+    setup: "本馆 A 有 A1、A2 两条馆藏。"
+    steps: ["查询 A","检查所有行的条码与记录数"]
+    expected: "两册各一行，条码不同，无合并或重复。"
+    evidence: "条码代号和行数"
+  - id: "L-03"
+    rule: "LIB-03"
+    title: "在架与借出两种状态并列"
+    priority: "P1"
+    origin: "需求"
+    readiness: "待数据"
+    blocker: "需状态稳定的两册样本。"
+    setup: "同一时点核对 A1 在架且未借出、A2 已借出。"
+    steps: ["查询 A","按条码关联状态"]
+    expected: "A1 显示“可借”，A2 显示“已借出”。"
+    evidence: "状态对照表"
+  - id: "L-04"
+    rule: "LIB-04"
+    title: "从命中切换到无结果"
+    priority: "P1"
+    origin: "需求"
+    readiness: "待数据"
+    blocker: "需有效空结果书号。"
+    setup: "A 有结果，Z 格式有效且无馆藏。"
+    steps: ["先查询 A 并确认结果可见","改查 Z，等待查询正常结束"]
+    expected: "显示“未找到馆藏”，上一轮 A 的记录全部移除。"
+    evidence: "切换前后页面和查询状态"
+  - id: "L-05"
+    rule: "LIB-01"
+    title: "书号两端空格处理"
+    priority: "P2"
+    origin: "探索"
+    readiness: "待确认"
+    blocker: "需求未定义空格处理。"
+    setup: "书号 A 可查询。"
+    steps: ["待规则明确后比较 A 与两端含空格的输入"]
+    expected: "仅记录输入处理与提示差异，规则明确前不作合格判断。"
+    evidence: "输入形式和提示类别"

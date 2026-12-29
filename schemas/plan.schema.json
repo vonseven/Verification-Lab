@@ -1,0 +1,122 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "离线验收设计",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version","project","task_id","baseline","source_digest","task_digest","title","objective","method","prerequisites","data","exclusions","questions","trace","cases"],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "project": { "type": "string", "format": "lab-id" },
+    "task_id": { "type": "string", "format": "lab-id" },
+    "baseline": { "type": "string", "format": "lab-version" },
+    "source_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "task_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "title": { "type": "string", "format": "lab-text" },
+    "objective": { "type": "string", "format": "lab-text" },
+    "method": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "lab-text" }
+    },
+    "prerequisites": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "lab-text" }
+    },
+    "data": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "lab-text" }
+    },
+    "exclusions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "lab-text" }
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 0,
+      "uniqueItems": true,
+      "items": { "type": "string", "format": "lab-text" }
+    },
+    "trace": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule","lines"],
+        "properties": {
+          "rule": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "limit": { "type": "string", "format": "lab-text" }
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","rule","title","priority","origin","readiness","setup","steps","expected","evidence"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "rule": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "title": { "type": "string", "format": "lab-text" },
+          "priority": {
+            "enum": ["P0","P1","P2"]
+          },
+          "origin": {
+            "enum": ["需求","Feature","推导","探索"]
+          },
+          "example": { "type": "string", "format": "lab-text" },
+          "readiness": {
+            "enum": ["可排期","待数据","待权限","待确认"]
+          },
+          "blocker": { "type": "string", "format": "lab-text" },
+          "setup": { "type": "string", "format": "lab-text" },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "format": "lab-text" }
+          },
+          "expected": { "type": "string", "format": "lab-text" },
+          "evidence": { "type": "string", "format": "lab-text" }
+        }
+      }
+    }
+  }
+}

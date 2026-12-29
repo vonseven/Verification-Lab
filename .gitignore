@@ -1,0 +1,16 @@
+node_modules/
+.local/
+runs/
+dist/
+playwright-report/
+test-results/
+.env*
+.playwright-cli/
+**/.auth/
+**/storageState*.json
+**/storage-state*.json
+**/*.local.yaml
+**/*.har
+**/trace*.zip
+**/browser-profile/
+**/blob-report/

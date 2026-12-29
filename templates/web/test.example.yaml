@@ -1,0 +1,11 @@
+# 只示范配置结构。不得使用此示例作为实际执行授权。
+version: "1.0"
+project: library
+environment: test
+baseline: "edition-1"
+build: "sample-01"
+scope: [holdings]
+accounts: [reader]
+targets:
+  web:
+    entry: https://library.invalid/ui/

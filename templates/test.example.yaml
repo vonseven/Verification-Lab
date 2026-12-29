@@ -1,0 +1,11 @@
+# 虚构地址，仅演示格式。不得在这里填写实际环境或账号。
+version: "1.0"
+project: library
+environment: test
+baseline: "edition-1"
+build: "sample-01"
+accounts: [reader]
+scope: [holdings]
+targets:
+  api:
+    api_base: https://library.invalid/queries/
