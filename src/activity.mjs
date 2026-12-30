@@ -1,7 +1,7 @@
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { ROOT, ensureDir, inspect, isId, requireInput } from './config.mjs'
+import { ROOT, InputError, ensureDir, inspect, isId, requireInput } from './config.mjs'
 
 const framework=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version
 
@@ -20,18 +20,30 @@ export const kinds = {
   retry:'准备重试',manual:'人工介入',adjust:'调整适配',recovered:'已恢复',triage:'差异分类',
   reproduce:'复现核对',asset:'脚本来源',usage:'模型用量',network:'网络汇总'
 }
-export const phases={init:'建立任务',check:'检查任务',intake:'索引需求',preflight:'环境预检',plan:'计划评审',report:'报告输出'}
+export const phases={
+  init:'建立任务',check:'检查任务',intake:'索引需求',preflight:'环境预检',plan:'计划评审',
+  handoff:'状态交接',report:'报告输出',
+  walkthrough_start:'开启走查',walkthrough_record:'走查记账',walkthrough_finish:'收尾走查',
+  project_report:'项目总报告',ingest:'资料入库',index:'索引重建',diff_reports:'跨日对比',
+  feedback:'框架反馈',logs:'日志诊断'
+}
+export const errorKinds={
+  input_schema:'协议或格式不合规',digest_drift:'需求或任务摘要已变化',missing_source:'原件或附件缺失',
+  policy_guard:'安全或防伪护栏拦截',state_mismatch:'阶段或批次状态不匹配',env_unready:'环境或依赖未就绪',
+  internal_bug:'框架内部未预期异常',unknown:'其他校验拒绝'
+}
 const oneOf=items=>v=>items.includes(v)
 const count=v=>Number.isSafeInteger(v)&&v>=0
 const positive=v=>count(v)&&v>0
 const optional=f=>v=>v===undefined||f(v)
+const semver=v=>typeof v==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v)
 const code=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v)
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v)
 const reason=oneOf(Object.keys(reasons)), action=oneOf(Object.keys(actions))
 const note={reason,caseNo:optional(positive),action:optional(action),ms:optional(count)}
 const actor={id:uuid,project:code,task:code}
 const shape={
-  start:{...actor,planned:count,ready:count,framework:v=>typeof v==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v)},
+  start:{...actor,planned:count,ready:count,framework:semver},
   end:{status:oneOf(['complete','interrupted']),reason:optional(reason),ms:count},
   begin:{action,caseNo:optional(positive)},
   step:{action,caseNo:optional(positive),ref:positive,ok:v=>typeof v==='boolean',ms:count,reason:optional(reason)},
@@ -43,10 +55,12 @@ const shape={
   triage:{caseNo:positive,category:oneOf(['confirmed','suspected','requirement','ux','environment','data','script','blocked'])},
   reproduce:{caseNo:positive,outcome:oneOf(['yes','no','unsafe','unknown'])},
   network:{reads:count,failed:count,blocked:count,exceptions:count},
-  phase:{...actor,operation:oneOf(Object.keys(phases)),outcome:oneOf(['ok','blocked','rejected']),ms:count},
+  phase:{...actor,operation:oneOf(Object.keys(phases)),outcome:oneOf(['ok','blocked','rejected']),ms:count,
+    framework:optional(semver),errorKind:optional(oneOf(Object.keys(errorKinds)))},
   note:{...actor,operation:oneOf(['manual','adjust','retry','recovered']),reason}
 }
 export const MAX_BYTES=16*1024*1024
+const ERROR_LOG_MAX_BYTES=2*1024*1024
 const hash=s=>createHash('sha256').update(s).digest('hex').slice(0,16)
 const identity=(project,task)=>({id:randomUUID(),project:hash(project),task:hash(project+'/'+task)})
 function valid(row){
@@ -64,11 +78,97 @@ function append(dir,name,row){
   appendFileSync(file??join(dir,name),JSON.stringify(row)+'\n',{flag:file?'a':'ax',mode:0o600,flush:true})
 }
 
-// 批次外的命令和人工交接按 UTC 月份分文件。只记录已声明的阶段，不收集命令行及异常文本。
+// 批次外的命令和人工交接按 UTC 月份分文件。只记录已声明的阶段与受控错误类别，不收集命令行及异常文本。
 export function activity(project,task,fields,base=ROOT){
   requireInput(isId(project)&&isId(task)&&['phase','note'].includes(fields.type),'缺少有效的项目、任务或事件类型')
-  const row={...fields,...identity(project,task),v:1,at:new Date().toISOString()}
+  const extra=fields.type==='phase'&&fields.framework===undefined?{framework}:{}
+  const row={...fields,...extra,...identity(project,task),v:1,at:new Date().toISOString()}
   append(ensureDir(base,['runs','activity']),row.at.slice(0,7)+'.jsonl',row)
+}
+
+// 脱敏归类失败原因，明确区分用户协议校验错误与框架代码内部未预期异常（internal_bug）
+export function classifyError(error){
+  if(!error)return 'unknown'
+  if(error.code==='ERR_MODULE_NOT_FOUND'||error.message==='maintenance')return 'env_unready'
+  if(!(error instanceof InputError))return 'internal_bug'
+  const msg=String(error.message||'')
+  if(/digest|已变化|不匹配|计划与执行/.test(msg))return 'digest_drift'
+  if(/缺失|移走|缺少文件|证据已变化|缺少/.test(msg))return 'missing_source'
+  if(/白名单|疑似生产|禁止|越界|事件流水标识相同|母版|符号链接|目录联接|穿越/.test(msg))return 'policy_guard'
+  if(/已结束|尚未记录|未绑定|未就绪|状态|环境/.test(msg))return 'state_mismatch'
+  if(/YAML|JSON|协议外|格式|必填|有效|标识|重复|正式用例|行|不合法/.test(msg))return 'input_schema'
+  return 'unknown'
+}
+
+// 仅提取第一帧属于框架源码相对路径与行号（src/*.mjs:行号 或 scripts/*.mjs:行号），彻底剥离盘符、用户名与业务文本
+export function extractSafeFrame(error){
+  const stack=String(error?.stack||'')
+  for(const line of stack.split('\n')){
+    const normalized=line.replace(/\\/g,'/')
+    const m=/(?:^|[/(])((?:src|scripts)\/[A-Za-z0-9_.-]+\.mjs:\d+)/.exec(normalized)
+    if(m)return m[1]
+  }
+  return 'unknown'
+}
+
+// 仅在出错时按需写入本机 .local/logs/framework-errors-YYYY-MM.jsonl（平时 0 字节，单文件 2 MiB 上限，零业务文本）
+export function logFrameworkError(cmd,error,base=ROOT){
+  try{
+    const safeCmd=typeof cmd==='string'&&/^[a-z0-9_-]{1,32}$/.test(cmd)?cmd:'unknown'
+    const errorKind=classifyError(error)
+    const errorName=typeof error?.name==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(error.name)?error.name:'Error'
+    const row={v:1,at:new Date().toISOString(),framework,cmd:safeCmd,errorKind,errorName,frame:extractSafeFrame(error)}
+    const dir=ensureDir(base,['.local','logs'])
+    const name='framework-errors-'+row.at.slice(0,7)+'.jsonl'
+    const existing=inspect(dir,[name],true,false,ERROR_LOG_MAX_BYTES)
+    appendFileSync(existing??join(dir,name),JSON.stringify(row)+'\n',{flag:existing?'a':'ax',mode:0o600,flush:true})
+    return row
+  }catch{return null}
+}
+
+// 只读汇总使用流水与框架诊断日志，供 `lab logs` 一键排查
+export function readLogs(base=ROOT,{errorsOnly=false,limit=30}={}){
+  const byOp={}, byKind={}, byVersion={}
+  let totalCommands=0
+  const actDir=inspect(base,['runs','activity'],true,true)
+  if(actDir){
+    for(const e of readdirSync(actDir,{withFileTypes:true}).filter(x=>!x.isSymbolicLink()&&x.isFile()&&/^\d{4}-\d{2}\.jsonl$/.test(x.name)).sort((a,b)=>a.name.localeCompare(b.name))){
+      const parsed=parseEvents(readFileSync(join(actDir,e.name),'utf8'),true)
+      for(const r of parsed.rows){
+        if(r.type!=='phase')continue
+        totalCommands++
+        byOp[r.operation]=byOp[r.operation]||{ok:0,blocked:0,rejected:0,ms:0}
+        byOp[r.operation][r.outcome]=(byOp[r.operation][r.outcome]||0)+1
+        byOp[r.operation].ms+=r.ms||0
+        if(r.errorKind)byKind[r.errorKind]=(byKind[r.errorKind]||0)+1
+        const ver=r.framework||'legacy'
+        byVersion[ver]=(byVersion[ver]||0)+1
+      }
+    }
+  }
+  const errorRows=[]
+  let internalBugs=0
+  const logDir=inspect(base,['.local','logs'],true,true)
+  if(logDir){
+    for(const e of readdirSync(logDir,{withFileTypes:true}).filter(x=>!x.isSymbolicLink()&&x.isFile()&&/^framework-errors-\d{4}-\d{2}\.jsonl$/.test(x.name)).sort((a,b)=>a.name.localeCompare(b.name))){
+      for(const line of readFileSync(join(logDir,e.name),'utf8').split('\n').filter(Boolean)){
+        try{
+          const row=JSON.parse(line)
+          if(row.errorKind==='internal_bug')internalBugs++
+          errorRows.push(row)
+        }catch{}
+      }
+    }
+  }
+  const recentErrors=errorRows.slice(-Math.max(1,limit)).reverse()
+  return {
+    framework,
+    totalCommands,
+    internalBugs,
+    ...(errorsOnly?{}:{operations:byOp,errorKinds:byKind,versions:byVersion}),
+    recentErrorsCount:errorRows.length,
+    recentErrors
+  }
 }
 export function reasonOf(error){
   if(error?.message==='GUARD_STOP')return 'guard'

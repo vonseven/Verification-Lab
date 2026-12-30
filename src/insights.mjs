@@ -1,4 +1,4 @@
-import { actions, kinds, reasons, phases } from './activity.mjs'
+import { actions, kinds, reasons, phases, errorKinds } from './activity.mjs'
 
 const select=(rows,type)=>rows.filter(r=>r.type===type)
 const sum=(items,key)=>items.reduce((n,x)=>n+(x[key]??0),0)
@@ -109,6 +109,8 @@ export function analyze({runs,history,quality}){
   const notes=history.filter(x=>x.type==='note')
   const commands=history.filter(x=>x.type==='phase')
   const phasesByType=group(commands,r=>r.operation).map(([operation,list])=>({operation,ms:sum(list,'ms'),...tally(list.map(r=>r.outcome))}))
+  const errorKindCounts=tally(commands.filter(r=>r.errorKind).map(r=>r.errorKind))
+  const internalBugs=errorKindCounts.internal_bug??0
   const recommendations=[]
   for(const reason of Object.keys(reasons)){
     const hits=sorted.filter(r=>r.signals.includes(reason))
@@ -120,11 +122,11 @@ export function analyze({runs,history,quality}){
       examples:hits.slice(-3).map(r=>r.id),suggestion:advice[reason]})
   }
   recommendations.sort((a,b)=>Number(b.reason==='guard')-Number(a.reason==='guard')||b.projects-a.projects||b.batches-a.batches)
-  return {schema:'1.1',quality,totals:totals(sorted),groups,trend,versions,phases:phasesByType,notes,runs:sorted,recommendations}
+  return {schema:'1.2',quality,totals:totals(sorted),groups,trend,versions,phases:phasesByType,errorKinds:errorKindCounts,internalBugs,notes,runs:sorted,recommendations}
 }
 
 export function render(report){
-  const {totals:t,quality:q,groups,trend,recommendations,phases:commands,notes}=report
+  const {totals:t,quality:q,groups,trend,recommendations,phases:commands,notes,errorKinds:ek={},internalBugs=0}=report
   const table=(key,list)=>['| '+key+' | 批次 | 中断 | 未收尾或损坏 | 通过 / 执行 | 操作失败 | 人工 | 重试 | 平均耗时（秒） |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
     ...list.map(x=>'| '+[x.project??x.month??x.framework,x.runs,x.interrupted,x.unfinished,x.passed+' / '+x.executed,x.stepFailures,x.manual,x.retries,
@@ -141,9 +143,15 @@ export function render(report){
     '## 按母版版本','',...table('版本',report.versions),
     '## 批次外记录','',...commands.map(x=>'- '+phases[x.operation]+'，成功 '+(x.ok??0)+'，阻塞 '+(x.blocked??0)+'，拒绝 '+(x.rejected??0)+'，耗时 '+x.ms+' ms'),
     '另有人工或 Agent 补记 '+notes.length+' 条（'+reasonsText(tally(notes.map(x=>x.reason)))+'），未混入批次统计。','',
+    '## 框架健康度（轻日志统计）','',
+    internalBugs?'**告警**：检测到 '+internalBugs+' 次框架内部未预期异常（`internal_bug`），请通过 `node scripts/lab.mjs logs --errors` 查看脱敏落点并排查修复。':'未检测到框架内部未预期异常（`internal_bug = 0`）。',
+    Object.keys(ek).length?'失败分类分布：'+Object.entries(ek).map(([k,n])=>(errorKinds[k]||k)+' × '+n).join('、')+'。':'无命令失败分类记录。','',
     '## 数据质量','', '重复记录 '+q.duplicates+'，缺流水的旧批次 '+q.missing+'，损坏文件 '+q.damaged+'，拒读或超限 '+q.skipped+'，缺失或异常附件 '+(q.missingEvidence??0)+'。',
     '逐批原因、状态与用量见 [summary.json](summary.json)。未收尾也可能表示仍在执行。',''].join('\n')
   const suggestions=['# 母版优化建议','', '仅供人工评审。先验证是否跨项目重复，保留业务预期和原始结果。不自动修改代码或执行命令。','']
+  if(internalBugs){
+    suggestions.push('## 优先排查 · 框架内部异常（internal_bug）','','命令流水共记录 '+internalBugs+' 次非预期内部异常，请运行 `node scripts/lab.mjs logs --errors` 核对源码相对行号并优先补齐回归测试。','')
+  }
   for(const x of recommendations){
     suggestions.push('## '+x.priority+' · '+reasons[x.reason],'',
       '涉及 '+x.projects+' 个项目、'+x.batches+' 个不同批次，另有批次外补记 '+x.notes+' 条。',x.suggestion,

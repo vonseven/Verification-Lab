@@ -8,6 +8,7 @@ import { loadTrial, summarizeSingle } from './results.mjs'
 import { reviewText } from './insights.mjs'
 import { parseEvents } from './activity.mjs'
 import { checkpoint } from './handoff.mjs'
+import { publishToReports } from './workspace-files.mjs'
 import { workOnly } from './status.mjs'
 
 const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -262,10 +263,22 @@ export function projectReport(project, base = ROOT) {
     '</main></html>'
   writeFileSync(join(dir, '项目总报告.html'), html, { flag: 'wx' })
 
+  const published = publishToReports(dir, {
+    kind: 'project_report',
+    project,
+    project_name: projectName,
+    title: projectName + ' · 跨模块项目验收总报告',
+    totals: { modules: modules.length, rules: sum('rules'), cases: sum('cases'), executed: sum('executed'), pass: sum('pass'), bugs: sum('bugs'), diffs: sum('diffs'), blocked: sum('blocked') },
+    confirmedBugs: sum('bugs'),
+    diffCount: sum('diffs'),
+    issues: allIssues
+  }, base)
+
   return {
     project, modules: modules.length, rules: sum('rules'), cases: sum('cases'),
     executed: sum('executed'), bugs: sum('bugs'), diffs: sum('diffs'),
-    output: relative(base, dir).split('\\').join('/')
+    output: relative(base, dir).split('\\').join('/'),
+    ...(published ? { reports: published } : {})
   }
 }
 

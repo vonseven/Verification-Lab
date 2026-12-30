@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { status, describe, maintenance, markMaster, start as startWorkspace } from '../src/status.mjs'
 
 const help = [
-  'Verification Lab · 离线准入、S3 规划与受控交互走查',
+  'Verification Lab · 离线准入、S3 规划、受控交互走查与长周期报告管理',
   'node scripts/lab.mjs start [--json]  在副本内准备依赖并识别任务',
   'node scripts/lab.mjs mark-master  仅维护者首次登记母版',
   'node scripts/lab.mjs status [项目标识 任务标识] [--json]',
@@ -10,6 +10,7 @@ const help = [
   'npm run lab -- list',
   'npm run lab -- example',
   'npm run lab -- init <项目标识> <任务标识>',
+  'npm run lab -- ingest <项目标识> <任务标识> <源文件路径> [--note <变更说明>] [--json]',
   'npm run lab -- check <项目标识> <任务标识> [--json]',
   'npm run lab -- preflight <项目标识> <任务标识> [--json]',
   'npm run lab -- intake <项目标识> <任务标识> [--json]',
@@ -19,6 +20,9 @@ const help = [
   'npm run lab -- walkthrough-record <批次号> <记录JSON文件路径> [--json]',
   'npm run lab -- walkthrough-finish <批次号> <complete|interrupted> [--json]',
   'npm run lab -- project-report <项目标识> [--json]',
+  'npm run lab -- index [--json]',
+  'npm run lab -- diff-reports <旧报告目录> <新报告目录> [--out <相对输出路径>] [--json]',
+  'npm run lab -- logs [--errors] [--limit <数量>] [--json]',
   'npm run lab -- feedback <项目标识> <任务标识> <建议主题> [--json]',
   'npm run report -- <首轮批次> <复跑批次>  或  npm run report -- --single <走查批次>',
   'npm run insights -- [工作区目录...]',
@@ -31,10 +35,35 @@ const messages = {
   binding_checked: '本机绑定静态校验通过，尚未验证环境、登录或权限。'
 }
 
-const args = process.argv.slice(2)
-const json = args.at(-1) === '--json'
-if (json) args.pop()
+function parseFlags(argv) {
+  const pos = [], flags = {}
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--json') flags.json = true
+    else if (a === '--errors') flags.errors = true
+    else if ((a === '--note' || a === '--out' || a === '--limit') && i + 1 < argv.length) {
+      flags[a.slice(2)] = argv[++i]
+    } else if (a.startsWith('--note=') || a.startsWith('--out=') || a.startsWith('--limit=')) {
+      const idx = a.indexOf('=')
+      flags[a.slice(2, idx)] = a.slice(idx + 1)
+    } else {
+      pos.push(a)
+    }
+  }
+  return { pos, flags }
+}
+
+const { pos: args, flags } = parseFlags(process.argv.slice(2))
+const json = !!flags.json
 const [command, project, task] = args
+
+const loggedOps = new Set([
+  'init', 'intake', 'check', 'preflight', 'plan', 'handoff',
+  'walkthrough-start', 'walkthrough-record', 'walkthrough-finish',
+  'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
+])
+const toPhaseOp = cmd => cmd.replace(/-/g, '_')
+
 async function main(){
   if (!args.length || (command === 'help' && args.length === 1)) {
     return console.log(help)
@@ -52,12 +81,13 @@ async function main(){
     markMaster()
     return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
-  if(maintenance()&&!['example','list'].includes(command))throw Error('maintenance')
+  if(maintenance()&&!['example','list','logs'].includes(command))throw Error('maintenance')
   const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
-  const { activity }=await import('../src/activity.mjs')
+  const { activity, classifyError, logFrameworkError, readLogs, phases, errorKinds }=await import('../src/activity.mjs')
   const { prepare }=await import('../src/admission.mjs')
   const { checkpoint }=await import('../src/handoff.mjs')
   const start=performance.now()
+  let caughtError=null
   try {
     if(command==='handoff'&&args.length===5){
       const result=checkpoint(project,task,undefined,args[3],args[4])
@@ -72,6 +102,15 @@ async function main(){
       const {init}=await import('../src/start.mjs')
       const s=init(project,task)
       console.log(json ? JSON.stringify(s) : '需求入口已创建 '+s.path+'。请填写脱敏需求正文，再由 AI 整理验收任务。')
+    } else if (command === 'ingest' && args.length === 4) {
+      const { ingestSource } = await import('../src/workspace-files.mjs')
+      const s = ingestSource(project, task, args[3], { note: flags.note || '' })
+      console.log(json ? JSON.stringify(s) : [
+        '资料入库完成（' + s.status + '）：' + s.target,
+        s.backup ? '旧版已自动留档：' + s.backup : '首次录入，无需旧版备份。',
+        s.changelog ? '变更台账：' + s.changelog : '',
+        s.source_digest ? '最新 source_digest：' + s.source_digest : ''
+      ].filter(Boolean).join('\n'))
     } else if (command === 'example' && args.length === 1) {
       const {example}=await import('../src/start.mjs')
       const s=example()
@@ -107,7 +146,47 @@ async function main(){
     } else if (command === 'project-report' && args.length === 2) {
       const { projectReport } = await import('../src/walkthrough.mjs')
       const s = projectReport(args[1])
-      console.log(json ? JSON.stringify(s) : '已生成跨模块项目总报告（' + s.modules + ' 模块，确认 Bug ' + s.bugs + '，差异 ' + s.diffs + '）：\n' + s.output + '/项目总报告.html')
+      console.log(json ? JSON.stringify(s) : [
+        '已生成跨模块项目总报告（' + s.modules + ' 模块，确认 Bug ' + s.bugs + '，差异 ' + s.diffs + '）：',
+        s.output + '/项目总报告.html',
+        s.reports ? '长周期归档：' + s.reports.history + ' ｜ 最新入口：' + s.reports.latest : ''
+      ].filter(Boolean).join('\n'))
+    } else if (command === 'index' && args.length === 1) {
+      const { rebuildReportsIndex } = await import('../src/workspace-files.mjs')
+      const s = rebuildReportsIndex()
+      console.log(json ? JSON.stringify(s) : '已重建报告总索引 ' + s.index + '（共 ' + s.total + ' 份报告，' + s.projects + ' 个项目，' + s.days + ' 个测试日）。')
+    } else if (command === 'diff-reports' && args.length === 3) {
+      const { diffReports } = await import('../src/workspace-files.mjs')
+      const s = diffReports(args[1], args[2], { outPath: flags.out || null })
+      console.log(json ? JSON.stringify(s) : s.markdown + (s.output ? '\n已保存至 ' + s.output : ''))
+    } else if (command === 'logs' && args.length === 1) {
+      const limit = flags.limit ? Math.max(1, parseInt(flags.limit, 10) || 30) : 30
+      const s = readLogs(undefined, { errorsOnly: !!flags.errors, limit })
+      if (json) console.log(JSON.stringify(s))
+      else {
+        const out = [
+          'Verification Lab ' + s.framework + ' · 轻量使用与故障诊断日志',
+          '累计记账命令 ' + s.totalCommands + ' 次 ｜ 诊断错误记录 ' + s.recentErrorsCount + ' 条 ｜ 框架内部异常（internal_bug） ' + s.internalBugs + ' 次'
+        ]
+        if (!flags.errors && s.operations && Object.keys(s.operations).length) {
+          out.push('', '命令调用统计：')
+          for (const [op, st] of Object.entries(s.operations)) {
+            out.push('  - ' + (phases[op] || op) + '：成功 ' + st.ok + ' / 阻塞 ' + st.blocked + ' / 拒绝 ' + st.rejected + '（' + st.ms + ' ms）')
+          }
+        }
+        if (s.errorKinds && Object.keys(s.errorKinds).length) {
+          out.push('', '失败分类分布：' + Object.entries(s.errorKinds).map(([k, n]) => (errorKinds[k] || k) + ' × ' + n).join('、'))
+        }
+        if (s.recentErrors.length) {
+          out.push('', '最近脱敏诊断记录（最新在前）：')
+          for (const r of s.recentErrors) {
+            out.push('  - [' + r.at + '] V' + r.framework + ' ' + r.cmd + ' | ' + r.errorKind + ' (' + r.errorName + ') @ ' + r.frame)
+          }
+        } else {
+          out.push('', '暂无故障诊断记录（.local/logs/ 保持空闲）。')
+        }
+        console.log(out.join('\n'))
+      }
     } else if (command === 'feedback' && args.length === 4) {
       const { recordFeedback } = await import('../src/walkthrough.mjs')
       const s = recordFeedback(project, task, args[3])
@@ -124,17 +203,27 @@ async function main(){
       if (s.status === 'awaiting_environment') process.exitCode = 2
     }
   } catch (error) {
+    caughtError = error
     const message = error instanceof InputError ? error.message : '无法读取配置，请检查文件格式、路径及本机权限'
     if (json) console.log(JSON.stringify({ status: 'rejected', error: message, execution_enabled: false }))
     else console.error('未通过检查。' + message)
     process.exitCode = 1
   } finally {
-    if(args.length===3 && ['init','intake','check','preflight','plan'].includes(command) && isId(project)&&isId(task)){
-      try{
-        activity(project,task,{type:'phase',operation:command,ms:Math.round(performance.now()-start),
-          outcome:process.exitCode===2?'blocked':process.exitCode?'rejected':'ok'})
-        if(process.exitCode!==1)checkpoint(project,task)
-      }catch{console.error('本次进度记录未写入，请检查本机运行目录。');process.exitCode=1}
+    if (loggedOps.has(command) && command !== 'logs') {
+      const logProj = isId(project) ? project : 'workspace'
+      const logTask = isId(task) ? task : 'all'
+      const outcome = process.exitCode === 2 ? 'blocked' : process.exitCode ? 'rejected' : 'ok'
+      const extra = outcome === 'rejected' && caughtError ? { errorKind: classifyError(caughtError) } : {}
+      try {
+        activity(logProj, logTask, { type: 'phase', operation: toPhaseOp(command), ms: Math.round(performance.now() - start), outcome, ...extra })
+        if (outcome === 'rejected' && caughtError) logFrameworkError(command, caughtError)
+        if (['init', 'intake', 'check', 'preflight', 'plan'].includes(command) && args.length === 3 && isId(project) && isId(task) && process.exitCode !== 1) {
+          checkpoint(project, task)
+        }
+      } catch {
+        console.error('本次进度记录未写入，请检查本机运行目录。')
+        process.exitCode = 1
+      }
     }
   }
 }

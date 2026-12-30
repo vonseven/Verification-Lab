@@ -63,7 +63,7 @@ test('发行清单不依赖已接入项目、历史、私有目录或浏览器�
   assert.deepEqual(Object.keys(manifest().pkg.devDependencies),['@cucumber/gherkin','ajv','yaml'])
   assert.equal(new Set(shipped).size,shipped.length)
   for(const f of shipped){
-    assert.doesNotMatch(f,/^(projects|runs|example[s]?|dist|node_modules|\.local|\.git)\//)
+    assert.doesNotMatch(f,/^(projects|runs|reports|example[s]?|dist|node_modules|\.local|\.git)\//)
     assert.ok(existsSync(join(ROOT,f)),f)
   }
   for(const f of shipped.filter(x=>x.endsWith('.md'))){

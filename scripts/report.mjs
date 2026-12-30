@@ -2,7 +2,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { ROOT, inspect, requireInput } from '../src/config.mjs'
 import { loadTrial, compare, summarizeSingle } from '../src/results.mjs'
-import { activity } from '../src/activity.mjs'
+import { activity, classifyError, logFrameworkError } from '../src/activity.mjs'
+import { publishToReports } from '../src/workspace-files.mjs'
 import { workOnly } from '../src/status.mjs'
 import { checkpoint } from '../src/handoff.mjs'
 
@@ -10,15 +11,27 @@ workOnly()
 const rawArgs = process.argv.slice(2)
 const singleMode = rawArgs[0] === '--single'
 const runArgs = singleMode ? rawArgs.slice(1) : rawArgs
+const started = performance.now()
+let first = null
+let reportLogged = false
+function logReport(outcome, err) {
+  if (reportLogged) return
+  reportLogged = true
+  const proj = first?.data?.project || 'workspace'
+  const tsk = first?.data?.task || 'all'
+  const extra = outcome === 'rejected' && err ? { errorKind: classifyError(err) } : {}
+  try { activity(proj, tsk, { type: 'phase', operation: 'report', outcome, ...extra, ms: Math.round(performance.now() - started) }) } catch {}
+  if (outcome === 'rejected' && err) logFrameworkError('report', err)
+}
+process.once('uncaughtException', err => {
+  logReport('rejected', err)
+  console.error(err?.message || String(err))
+  process.exit(1)
+})
 requireInput(singleMode ? runArgs.length === 1 : runArgs.length === 2,
   '用法：node scripts/report.mjs <首轮批次> <复跑批次>  或  node scripts/report.mjs --single <走查批次>')
 
-const started = performance.now()
-const first = loadTrial(runArgs[0])
-function logReport(outcome) {
-  activity(first.data.project, first.data.task, { type: 'phase', operation: 'report', outcome, ms: Math.round(performance.now() - started) })
-}
-process.once('exit', code => { if (code) logReport('rejected') })
+first = loadTrial(runArgs[0])
 
 const r = singleMode ? summarizeSingle(first) : compare(first, loadTrial(runArgs[1]))
 const { totals: t, repeatTotals: q, cases, runs, issues, envBlocks = [], dataMutations = [] } = r
@@ -273,6 +286,23 @@ write('报告.html', '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><m
   '<script>document.querySelectorAll(".copy-btn").forEach(b=>b.onclick=async()=>{const t=b.dataset.copy;try{await navigator.clipboard.writeText(t);b.textContent="已复制提单文本"}catch{const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove();b.textContent="已复制提单文本"}setTimeout(()=>b.textContent="复制提单文本",1800)});' +
   'const fbtns=[...document.querySelectorAll(".fbtn")],rows=[...document.querySelectorAll(".case-row")];fbtns.forEach(b=>b.onclick=()=>{fbtns.forEach(x=>x.classList.remove("active"));b.classList.add("active");const f=b.dataset.f;rows.forEach(r=>{r.hidden=f!=="all"&&r.dataset.bucket!==f})});</script></html>')
 
+const published = publishToReports(dir, {
+  kind: 'task_report',
+  project: first.data.project,
+  project_name: r.project,
+  task: first.data.task,
+  title: r.title,
+  mode: r.mode,
+  baseline: r.baseline,
+  build: r.build,
+  totals: t,
+  confirmedBugs: bugsCount,
+  issues,
+  cases,
+  runs
+}, ROOT)
+
 checkpoint(first.data.project, first.data.task)
 logReport('ok')
 console.log(basename(dir), t, q ?? 'single', 'consistent', r.stable, 'issues', issues.length, 'bugs', bugsCount)
+if (published) console.log('reports', published.history, 'latest', published.latest)

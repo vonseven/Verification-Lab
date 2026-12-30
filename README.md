@@ -1,4 +1,4 @@
-# Verification Lab · V1.3.0 只读测试母版
+# Verification Lab · V1.4.0 只读测试母版
 
 **直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
@@ -6,7 +6,9 @@
 
 即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.3.0 升级要点**：重构人类易读的差异与确认 Bug 报告体系（首屏差异/Bug 专区、所在页面、大白话预期/实际双栏对照、为什么算差异判定说明、确认 Bug 必填复现步骤与一键复制提单文本）；新增交互式单轮走查记录器（`walkthrough-start` / `walkthrough-record` / `walkthrough-finish`）与单轮阶段性报告（`report.mjs --single`）；支持测试环境显式受控写授权（`write_authorized`）及数据变动台账、单任务多 `.feature` 原件聚合、`web`/`h5` 多端支持与跨模块项目总报告（`project-report`）、正规框架反馈入口（`feedback`）；同步完成 B01/B02 引擎修复（最小范围 `task_digest` 防误杀、改名不令旧评审包与试跑批次失配、磁盘 PNG 真伪核验、`allowed_hosts` 主机名护栏与同流水防伪复跑）。
+**V1.4.0 升级要点**：完善长周期工作副本的输入/输出文件生命周期规范与极轻量诊断日志——新增 `lab ingest` 实现需求/Feature 入库与中途变更自动留档（`projects/<项目>/requirements/_history/<任务>/` + `changelog.md`）；新增面向人的按日自包含交付区 `reports/`（自动镜像至 `reports/<项目>/history/YYYY-MM-DD/` 与固定入口 `latest/`，截图自动归入同目录 `./assets/<用例ID>-<序号>-<标签>.png`，整目录发研发零裂图，并自动维护总索引 `reports/INDEX.md`）；新增 `lab index` 与跨日回归对比 `lab diff-reports`；升级 `runs/activity/` 覆盖全命令并新增 `framework`/`errorKind`，平时 0 字节、仅出错时落盘脱敏相对源码行号至 `.local/logs/framework-errors-YYYY-MM.jsonl`，配套只读排查入口 `lab logs` 与 `insights` 框架健康度面板。
+
+**V1.3.0 能力延续**：人类易读 8 要素差异与确认 Bug 报告体系（首屏专区、大白话预期/实际双栏对照、差异判定说明、确认 Bug 必填复现步骤与一键复制提单文本）；交互式单轮走查记录器（`walkthrough-start/record/finish`）与单轮阶段性报告（`report.mjs --single`）；测试环境显式受控写授权（`write_authorized`）及数据变动台账、多 `.feature` 原件聚合、`web`/`h5` 多端与跨模块项目总报告、正规框架反馈入口（`feedback`）及 B01/B02 全部引擎修复。
 
 **运行记录与跨项目复盘**：每次执行在批次目录内生成 `events.jsonl` 和 `review.md`。执行前的准入、规划和补记单独保存在 `runs/activity/`。历史副本需要更新框架和适配后才能记录新动作，无法追补旧事件。
 
@@ -33,7 +35,11 @@
 | 回归 | 复用指定项目和任务的已审脚本，核对版本和数据条件，保留新旧结果，不重写预期。 |
 | 新系统 | 建立独立项目，只参考本次授权资料。不要沿用其他项目的地址、账号、权限或用例。 |
 
-**结果在哪里**　评审文件在 `runs/s3-*/`。执行观测及脱敏图片在 `runs/trial-*/`。双轮对比报告或单轮阶段走查报告在 `runs/review-*/`。跨模块项目总报告在 `runs/project-<项目>-*/`（含 `项目总报告.html` 与 `项目总报告.md`）。相对链接依赖原目录，移动历史报告时保留相应批次。示例全部放在 `runs/example-*/`，不计入实际项目。
+**结果与文件在哪里**
+- **原始来料与变更留痕**：用户原始资料放 `inbox/<项目>/`（只读留底）；使用 `lab ingest` 录入或更新至 `projects/<项目>/requirements/`，旧版自动快照保存在 `projects/<项目>/requirements/_history/<任务>/`（附 `changelog.md`）。走查期临时未入证截图暂存 `.local/projects/<项目>/scratch-shots/`。
+- **面向人的按日报告交付区（推荐对外分享与日常查看）**：总索引在 `reports/INDEX.md`；最新报告固定入口在 `reports/<项目>/latest/<任务>/`；按日历史归档在 `reports/<项目>/history/YYYY-MM-DD/`。每份报告均自带 `./assets/` 脱敏截图副本与 `plan.json`，整目录发给研发或产品绝不裂图。
+- **底层机器账本区**：评审包在 `runs/s3-*/`；执行流水及原证在 `runs/trial-*/`；双轮/单轮原报告在 `runs/review-*/`；跨模块原报告在 `runs/project-<项目>-*/`；示例在 `runs/example-*/`（不计入实际项目）。
+- **轻量使用与故障日志**：全命令脱敏统计在 `runs/activity/YYYY-MM.jsonl`；仅在发生报错时按需写入 `.local/logs/framework-errors-YYYY-MM.jsonl`（不含业务原文），用 `node scripts/lab.mjs logs` 一键查看。
 
 [需求和规划流程](S3测试规划.md) · [项目配置及环境规范](项目接入.md) · [Web 任务样例](templates/web/task.md) · [用例设计样例](templates/web/plan.yaml)
 
@@ -48,9 +54,10 @@
 node scripts/lab.mjs list
 # 用内置合成资料单独出包，不需要实际环境
 node scripts/lab.mjs example
-# 创建空白需求入口，不会覆盖同名任务
+# 创建空白需求入口，或直接通过 ingest 从 inbox/ 录入并自动留存变更快照
 node scripts/lab.mjs init myapp search
-# 填写 projects/myapp/requirements/search.md 正文后
+node scripts/lab.mjs ingest myapp search inbox/myapp/search.md --note "初始脱敏需求" --json
+# 填写或更新需求正文后
 node scripts/lab.mjs intake myapp search
 # AI 完成项目配置、任务和设计后
 node scripts/lab.mjs check myapp search
@@ -62,8 +69,11 @@ node scripts/lab.mjs walkthrough-start myapp search 2026.01 --json
 node scripts/lab.mjs walkthrough-record <trial目录名> <记录JSON文件路径> --json
 node scripts/lab.mjs walkthrough-finish <trial目录名> complete --json
 node scripts/report.mjs --single <trial目录名>
-# 跨模块项目级总报告与脱敏框架反馈
+# 长周期报告索引、跨日回归对比、跨模块总报告、轻量日志诊断与框架反馈
+node scripts/lab.mjs index --json
+node scripts/lab.mjs diff-reports <旧报告目录> <新报告目录>
 node scripts/lab.mjs project-report myapp --json
+node scripts/lab.mjs logs --errors
 node scripts/lab.mjs feedback myapp search "报告阅读体验优化" --json
 # 可选自检及白名单分发
 npm.cmd test
@@ -72,7 +82,7 @@ npm.cmd run template
 
 `intake` 只做资料索引和版本记录。语义分析和用例设计由 AI 完成。`plan` 校验已整理的设计并生成评审包。仅有标题、缺预期、来源变更或指定原件消失时须核实依据。上述命令均不连接目标系统。项目未绑定时 `preflight` 返回 2，不会自动放行。
 
-Windows 再次打包时，`dist/v1-*/` 下生成全新 ZIP 及对应目录。只收录列明的框架、通用指引、协议、合成模板、离线自检和最小依赖清单。不会复制 `projects/`、`.local/`、`runs/`、`node_modules/`、Git 历史或任意新增文件。业务内容只能放项目区域。修改通用文件后，分发前检查白名单内容。母版不含账号、登录态或任何已获准的真实环境。
+Windows 再次打包时，`dist/v1-*/` 下生成全新 ZIP 及对应目录。只收录列明的框架、通用指引、协议、合成模板、离线自检和最小依赖清单。不会复制 `projects/`、`reports/`、`.local/`、`runs/`、`inbox/`、`node_modules/`、Git 历史或任意新增文件。业务内容只能放项目区域。修改通用文件后，分发前检查白名单内容。母版不含账号、登录态或任何已获准的真实环境。
 
 ## 给接入者的执行约定
 
