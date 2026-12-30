@@ -229,7 +229,7 @@ test('OPT-02：历史批次声明的截图缺失时发出告警且不进入可�
   assert.match(st.warning,/附件缺失/)
 })
 
-test('OPT-S04a：H5 与 web+h5 组合端任务评审后进入环境阶段，独立 api 仍保持 unsupported',()=>{
+test('OPT-S04a & V1.5：H5 与独立 API 端评审后均进入环境阶段，未配置 ego-browser 的 Web 任务仍为 unsupported',()=>{
   const base=temp()
   const h5Project=read('templates/web/project.yaml').replace('target: web','target: h5')
   const h5Task=read('templates/web/task.md').replace('targets: [web]','targets: [h5]')
@@ -242,6 +242,7 @@ test('OPT-S04a：H5 与 web+h5 组合端任务评审后进入环境阶段，独�
   checkpoint(p,t,base,'reviewed',progress(p,t,base).plan.digest)
   assert.equal(progress(p,t,base).stage,'environment')
 
+  // V1.5：独立 API 端已内置原生执行器，评审后进入 environment
   const apiBase=temp()
   put(apiBase,'projects/library/project.yaml',read('templates/project.yaml'))
   put(apiBase,'projects/library/tasks/lookup.md',read('templates/task.md'))
@@ -250,12 +251,23 @@ test('OPT-S04a：H5 与 web+h5 组合端任务评审后进入环境阶段，独�
   put(apiBase,'projects/library/plans/lookup.yaml',[
     'version: "1.0"','project: library','task_id: lookup','baseline: edition-1',
     'source_digest: "'+apiSum.source_digest+'"','task_digest: "'+apiSum.task_digest+'"',
-    'title: "API验收"','objective: "仅规划验证"','method: ["核对"]','prerequisites: ["无"]',
+    'title: "API验收"','objective: "独立接口验证"','method: ["核对"]','prerequisites: ["无"]',
     'data: ["示例"]','exclusions: ["写入"]','questions: []','trace: [{"rule":"LIB-001","lines":[3]}]',
     'cases:','  - id: "A-1"','    rule: "LIB-001"','    title: "查询"','    priority: "P0"','    origin: "需求"',
     '    readiness: "可排期"','    setup: "读者"','    steps: ["调用"]','    expected: "返回可借"','    evidence: "响应"'
   ].join('\n'))
   publish(p,t,apiBase)
   checkpoint(p,t,apiBase,'reviewed',progress(p,t,apiBase).plan.digest)
-  assert.equal(progress(p,t,apiBase).stage,'unsupported')
+  assert.equal(progress(p,t,apiBase).stage,'environment')
+
+  // 未配置 ego-browser 的 Web 任务仍为 unsupported
+  const noBrowserBase=temp()
+  put(noBrowserBase,'projects/library/project.yaml',read('templates/web/project.yaml').replace(/browser:.*\r?\n/,''))
+  put(noBrowserBase,'projects/library/tasks/lookup.md',read('templates/web/task.md'))
+  put(noBrowserBase,'projects/library/requirements/lookup.md',read('templates/web/requirement.md'))
+  const nbDigest=intake('library','lookup',noBrowserBase).summary.task_digest
+  put(noBrowserBase,'projects/library/plans/lookup.yaml',read('templates/web/plan.yaml').replace(/task_digest:.*/,'task_digest: '+nbDigest))
+  publish(p,t,noBrowserBase)
+  checkpoint(p,t,noBrowserBase,'reviewed',progress(p,t,noBrowserBase).plan.digest)
+  assert.equal(progress(p,t,noBrowserBase).stage,'unsupported')
 })

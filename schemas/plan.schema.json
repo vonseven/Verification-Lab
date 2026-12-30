@@ -96,6 +96,9 @@
           },
           "title": { "type": "string", "format": "lab-text" },
           "page": { "type": "string", "format": "lab-text" },
+          "category": {
+            "enum": ["functional","boundary","ui_interaction","api_contract","permission","performance"]
+          },
           "priority": {
             "enum": ["P0","P1","P2"]
           },

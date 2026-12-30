@@ -154,8 +154,9 @@ export function progress(p,t,root=ROOT,override){
     if(row.reviewed&&prev.hint==='paused')return at('paused')
     if(phase)return at(phase)
     if(!row.reviewed)return at('pending_review')
-    const egoSupported=d.targets.every(x=>['web','h5'].includes(x))&&assessment.project.browser==='ego-browser'
-    if(!egoSupported)return at('unsupported')
+    const needsBrowser=d.targets.some(x=>x==='web'||x==='h5')
+    const supported=d.targets.every(x=>['web','h5','api'].includes(x))&&(!needsBrowser||assessment.project.browser==='ego-browser')
+    if(!supported)return at('unsupported')
     if(row.environment!=='binding_checked')return at('environment')
     return at(prev.hint??'verify')
   }catch{return at('blocked')}

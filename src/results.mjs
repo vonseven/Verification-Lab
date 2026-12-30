@@ -116,15 +116,20 @@ function buildIssue(design, c, index, mode, repeatInfo) {
 export function summarize(design, d, { allowWalkthrough = false } = {}) {
   const found = new Map()
   const isWalkthrough = allowWalkthrough && d.context?.mode === 'walkthrough'
+  const isApi = d.context?.mode === 'api'
   requireInput(d.status === 'complete' && d.design_digest === design.design_digest, '只对相同计划的完整批次出具正式报告')
   if (!isWalkthrough) {
-    requireInput(d.network?.probe === true && !d.network.blocked.length && d.network.reads.every(x => x.ok === true && Number.isInteger(x.http) && x.http >= 200 && x.http < 300), '网络核验未通过')
+    if (isApi) {
+      requireInput(d.network?.probe === true && !d.network.blocked.length && d.network.reads.every(x => Number.isInteger(x.http) && x.http >= 100 && x.http < 600), '接口网络核验未通过')
+    } else {
+      requireInput(d.network?.probe === true && !d.network.blocked.length && d.network.reads.every(x => x.ok === true && Number.isInteger(x.http) && x.http >= 200 && x.http < 300), '网络核验未通过')
+    }
   }
   const assets = new Set((d.evidence || []).map(e => e.path))
   for (const row of d.cases) {
     requireInput(design.cases.some(c => c.id === row.id && (isWalkthrough || c.readiness === '可排期')) && !found.has(row.id), '非计划或重复结果')
     requireInput(['pass', 'difference'].includes(row.outcome) && row.actual && (row.shots || []).every(x => assets.has(x)), '无效结果或缺少证据')
-    if (!isWalkthrough) requireInput(row.outcome !== 'difference' || (row.shots || []).length > 0, '差异必须附证据')
+    if (!isWalkthrough && !isApi) requireInput(row.outcome !== 'difference' || (row.shots || []).length > 0, '差异必须附证据')
     found.set(row.id, row)
   }
   const cases = design.cases.map(c => {
@@ -186,14 +191,16 @@ export function compare(first, next) {
 
 // 单轮阶段性交互走查报告（绝不冒充双轮回归，明确标注 mode='single_walkthrough'）
 export function summarizeSingle(trial) {
+  const isApi = trial.data.context?.mode === 'api'
+  const mode = isApi ? 'single_api' : 'single_walkthrough'
   const a = summarize(trial.design, trial.data, { allowWalkthrough: true })
   const cases = a.cases.map(c => ({
-    ...c, repeat: '未复跑', repeatActual: '单轮走查未做复跑', repeatShots: [], consistent: false
+    ...c, repeat: '未复跑', repeatActual: isApi ? '单轮接口验收未做复跑' : '单轮走查未做复跑', repeatShots: [], consistent: false
   }))
   const isDiff = s => s === '差异待复核' || s === '已确认 Bug'
   const issues = cases.filter(c => isDiff(c.state)).map((c, i) => buildIssue(trial.design, c, i, 'single_walkthrough'))
   return {
-    version: 1, mode: 'single_walkthrough', project: trial.design.project_name, title: trial.design.title, scope: trial.design.scope,
+    version: 1, mode, project: trial.design.project_name, title: trial.design.title, scope: trial.design.scope,
     baseline: trial.design.baseline, build: trial.data.build, design_digest: trial.data.design_digest,
     totals: a.totals, repeatTotals: null, confirmedBugs: issues.filter(x => x.verdict === 'bug').length,
     coverage: a.coverage, cases, issues, envBlocks: trial.data.envBlocks || [], dataMutations: trial.data.dataMutations || [],

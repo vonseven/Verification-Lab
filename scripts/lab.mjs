@@ -19,6 +19,8 @@ const help = [
   'npm run lab -- walkthrough-start <项目标识> <任务标识> <构建标识> [--json]',
   'npm run lab -- walkthrough-record <批次号> <记录JSON文件路径> [--json]',
   'npm run lab -- walkthrough-finish <批次号> <complete|interrupted> [--json]',
+  'npm run lab -- api-run <项目标识> <任务标识> <接口规格JSON> [--build <构建号>] [--json]',
+  'npm run lab -- boundaries [text|number|date|pagination] [--ui] [--json]',
   'npm run lab -- project-report <项目标识> [--json]',
   'npm run lab -- index [--json]',
   'npm run lab -- diff-reports <旧报告目录> <新报告目录> [--out <相对输出路径>] [--json]',
@@ -41,9 +43,10 @@ function parseFlags(argv) {
     const a = argv[i]
     if (a === '--json') flags.json = true
     else if (a === '--errors') flags.errors = true
-    else if ((a === '--note' || a === '--out' || a === '--limit') && i + 1 < argv.length) {
+    else if (a === '--ui') flags.ui = true
+    else if ((a === '--note' || a === '--out' || a === '--limit' || a === '--build') && i + 1 < argv.length) {
       flags[a.slice(2)] = argv[++i]
-    } else if (a.startsWith('--note=') || a.startsWith('--out=') || a.startsWith('--limit=')) {
+    } else if (a.startsWith('--note=') || a.startsWith('--out=') || a.startsWith('--limit=') || a.startsWith('--build=')) {
       const idx = a.indexOf('=')
       flags[a.slice(2, idx)] = a.slice(idx + 1)
     } else {
@@ -60,7 +63,7 @@ const [command, project, task] = args
 const loggedOps = new Set([
   'init', 'intake', 'check', 'preflight', 'plan', 'handoff',
   'walkthrough-start', 'walkthrough-record', 'walkthrough-finish',
-  'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
+  'api-run', 'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
 ])
 const toPhaseOp = cmd => cmd.replace(/-/g, '_')
 
@@ -81,7 +84,7 @@ async function main(){
     markMaster()
     return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
-  if(maintenance()&&!['example','list','logs'].includes(command))throw Error('maintenance')
+  if(maintenance()&&!['example','list','logs','boundaries'].includes(command))throw Error('maintenance')
   const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
   const { activity, classifyError, logFrameworkError, readLogs, phases, errorKinds }=await import('../src/activity.mjs')
   const { prepare }=await import('../src/admission.mjs')
@@ -143,6 +146,30 @@ async function main(){
       const { finishWalkthrough } = await import('../src/walkthrough.mjs')
       const s = finishWalkthrough(args[1], args[2], args[3])
       console.log(json ? JSON.stringify(s) : '已收尾走查批次 ' + s.run + '（已记录 ' + s.executed + ' 条），可用 report --single ' + s.run + ' 生成阶段性报告。')
+    } else if (command === 'api-run' && args.length === 4) {
+      const { runApiSuite } = await import('../src/api-runner.mjs')
+      const s = await runApiSuite(project, task, args[3], { build: flags.build || 'api-local' })
+      console.log(json ? JSON.stringify(s) : [
+        '独立接口测试完成：批次 ' + s.run + '（已执行 ' + s.executed + ' 条，通过 ' + s.passed + '，异常 ' + s.failed + '，阻塞 ' + s.blocked + '）',
+        '单轮报告：node scripts/report.mjs --single ' + s.run
+      ].join('\n'))
+    } else if (command === 'boundaries' && (args.length === 1 || args.length === 2)) {
+      const { getBoundaryPack, UI_INTERACTION_CHECKLIST } = await import('../src/probes.mjs')
+      const pack = getBoundaryPack(args[1])
+      const payload = flags.ui ? { boundaries: pack, uiChecklist: UI_INTERACTION_CHECKLIST } : { boundaries: pack }
+      if (json) console.log(JSON.stringify(payload))
+      else {
+        const lines = ['# 标准脱敏边界测试字典']
+        for (const [k, items] of Object.entries(pack)) {
+          lines.push('', '## ' + k)
+          for (const it of items) lines.push(`- ${it.id}（${it.label}）：${it.focus}`)
+        }
+        if (flags.ui) {
+          lines.push('', '# UI 交互检查清单')
+          for (const it of UI_INTERACTION_CHECKLIST) lines.push(`- ${it.id} ${it.title}：${it.check}`)
+        }
+        console.log(lines.join('\n'))
+      }
     } else if (command === 'project-report' && args.length === 2) {
       const { projectReport } = await import('../src/walkthrough.mjs')
       const s = projectReport(args[1])

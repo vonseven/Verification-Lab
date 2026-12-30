@@ -185,7 +185,7 @@ test('模块 C：diffReports 精准识别昨日已关闭 Bug、今日新增问�
   const dir2 = /reports\s+(reports\/\S+)/.exec(out2)[1]
 
   const diff = diffReports(dir1, dir2, { outPath: 'reports/library/diff-latest.md', base })
-  assert.deepEqual(diff.summary, { fixed: 1, added: 1, persistent: 1, bugsDelta: 0, passDelta: 1 })
+  assert.deepEqual(diff.summary, { fixed: 1, added: 1, persistent: 1, bugsDelta: 0, passDelta: 1, perfDegraded: 0 })
   assert.equal(diff.fixed[0].case, 'L-02')
   assert.equal(diff.added[0].case, 'L-04')
   assert.equal(diff.persistent[0].case, 'L-03')
@@ -222,7 +222,7 @@ test('模块 D：平时 .local/logs/ 不创建；全命令入账含 framework/er
 
   // CLI lab logs 读取正常且统计 internalBugs === 1
   const logOut = JSON.parse(cli('logs', '--json'))
-  assert.equal(logOut.framework, '1.4.0')
+  assert.equal(logOut.framework, '1.5.0')
   assert.equal(logOut.internalBugs, 1)
   assert.ok(logOut.operations.init.ok >= 1)
   assert.ok(logOut.operations.index.ok >= 1)

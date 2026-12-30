@@ -1,4 +1,4 @@
-# Verification Lab · V1.4.0 只读测试母版
+# Verification Lab · V1.5.0 综合验证测试母版
 
 **直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
@@ -6,7 +6,12 @@
 
 即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.4.0 升级要点**：完善长周期工作副本的输入/输出文件生命周期规范与极轻量诊断日志——新增 `lab ingest` 实现需求/Feature 入库与中途变更自动留档（`projects/<项目>/requirements/_history/<任务>/` + `changelog.md`）；新增面向人的按日自包含交付区 `reports/`（自动镜像至 `reports/<项目>/history/YYYY-MM-DD/` 与固定入口 `latest/`，截图自动归入同目录 `./assets/<用例ID>-<序号>-<标签>.png`，整目录发研发零裂图，并自动维护总索引 `reports/INDEX.md`）；新增 `lab index` 与跨日回归对比 `lab diff-reports`；升级 `runs/activity/` 覆盖全命令并新增 `framework`/`errorKind`，平时 0 字节、仅出错时落盘脱敏相对源码行号至 `.local/logs/framework-errors-YYYY-MM.jsonl`，配套只读排查入口 `lab logs` 与 `insights` 框架健康度面板。
+**V1.5.0 升级要点**：从纯页面功能测试扩展为「Web / H5 功能 + 独立 API 契约 + 轻量页面加载耗时基线 + 边界与 UI 交互健康探针」一体化轻量母版（继续坚持零新增第三方依赖）：
+- **独立接口测试执行器**（[api-runner.mjs](src/api-runner.mjs) + `lab api-run`）：正式打通 `target: api` 执行闭环，复用 Node 22 原生 `fetch`、项目白名单与 `allowed_hosts` 安全护栏，支持只读接口及 `write_authorized: true` 下的受控写接口与变动台账，直出 8 要素报告与 `reports/` 交付包；
+- **轻量页面加载耗时基线**（[probes.mjs](src/probes.mjs) + `project.yaml` 可选 `perf_budget`）：通过浏览器原生 Performance API 采样中位数（首屏/DOM 就绪/整页加载/最慢子接口），自动渲染报告「页面与接口耗时基线表」，并接入 `lab diff-reports` 识别跨日耗时明显劣化；
+- **边界测试规范与 UI 交互健康探针**（[probes.mjs](src/probes.mjs) + `lab boundaries`）：内置脱敏边界输入字典（文本/数值/日期/分页）与 UI 交互检查清单，`plan.yaml` 用例支持 `category` 分类（功能/边界/UI交互/接口契约/权限隔离/性能基线），探针自动捕获白屏、横向溢出、控件裁切、未处理 `pageerror` 与 5xx 致命异常（不做脆弱像素 Diff）。
+
+**V1.4.0 能力延续**：长周期输入/输出文件生命周期规范（`lab ingest` + `requirements/_history/`、`reports/` 按日自包含交付区与 `latest/` 零裂图、总索引 `lab index` 与跨日回归对比 `lab diff-reports`）及极轻量使用与脱敏故障诊断日志（`lab logs`）。
 
 **V1.3.0 能力延续**：人类易读 8 要素差异与确认 Bug 报告体系（首屏专区、大白话预期/实际双栏对照、差异判定说明、确认 Bug 必填复现步骤与一键复制提单文本）；交互式单轮走查记录器（`walkthrough-start/record/finish`）与单轮阶段性报告（`report.mjs --single`）；测试环境显式受控写授权（`write_authorized`）及数据变动台账、多 `.feature` 原件聚合、`web`/`h5` 多端与跨模块项目总报告、正规框架反馈入口（`feedback`）及 B01/B02 全部引擎修复。
 
@@ -69,6 +74,9 @@ node scripts/lab.mjs walkthrough-start myapp search 2026.01 --json
 node scripts/lab.mjs walkthrough-record <trial目录名> <记录JSON文件路径> --json
 node scripts/lab.mjs walkthrough-finish <trial目录名> complete --json
 node scripts/report.mjs --single <trial目录名>
+# 独立接口测试与标准边界字典 / UI 交互清单
+node scripts/lab.mjs api-run myapp holdings inbox/myapp/api-spec.json --build 2026.01 --json
+node scripts/lab.mjs boundaries --ui
 # 长周期报告索引、跨日回归对比、跨模块总报告、轻量日志诊断与框架反馈
 node scripts/lab.mjs index --json
 node scripts/lab.mjs diff-reports <旧报告目录> <新报告目录>
@@ -94,4 +102,4 @@ Windows 再次打包时，`dist/v1-*/` 下生成全新 ZIP 及对应目录。只
 
 ## 能力边界
 
-当前提供只读 Web 与 H5 页面的测试规划、受控执行与走查证据体系；支持在测试环境显式声明 `write_authorized: true` 并在报告中附《测试数据变动与还原台账》。每个新系统需单独完成受控浏览器接入及业务断言。母版未内置独立 API 压测或真机执行器。内置示例及合成自检仅证明离线流程可运行。未连接实际系统时不得声明实际业务验证通过。
+当前提供 Web / H5 页面的业务功能、边界、UI 交互健康与轻量加载耗时基线测试，以及基于 Node 22 原生 `fetch` 的受控独立 API 契约测试；支持在测试环境显式声明 `write_authorized: true` 并在报告中附《测试数据变动与还原台账》。母版**不做**高并发压力测试（请使用 k6/JMeter 等专项压测工具），不做脆弱的像素级截图 Diff，亦未内置原生手机真机驱动。内置示例及合成自检仅证明离线流程可运行。未连接实际系统时不得声明实际业务验证通过。

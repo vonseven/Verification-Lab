@@ -153,7 +153,7 @@ export function publishToReports(sourceDir, meta, base = ROOT) {
   const { date, time } = shanghaiParts(meta.generated_at)
   const shortId = basename(sourceDir).split('-').at(-1) || sha8(Buffer.from(sourceDir)).slice(0, 6)
   const isProjectSummary = meta.kind === 'project_report'
-  const modeTag = isProjectSummary ? 'project-summary' : (meta.mode === 'single_walkthrough' ? 'single' : 'dual')
+  const modeTag = isProjectSummary ? 'project-summary' : (meta.mode === 'single_api' ? 'api-single' : meta.mode === 'single_walkthrough' ? 'single' : 'dual')
   const folderName = isProjectSummary
     ? `${time}-project-summary-${shortId}`
     : `${time}-${safeSlug(meta.task)}-${modeTag}-${shortId}`
@@ -274,6 +274,16 @@ export function publishToReports(sourceDir, meta, base = ROOT) {
       id: x.id, case: x.case, rule: x.rule, verdict: x.verdict, category: x.category,
       severity: x.severity, page: x.page, title: x.title
     })) : [],
+    perfSummary: Array.isArray(meta.cases) ? meta.cases
+      .filter(c => c.metrics && ['loadMs', 'domReadyMs', 'firstPaintMs', 'ms'].some(k => typeof c.metrics[k] === 'number'))
+      .map(c => ({
+        case: c.id,
+        title: c.title,
+        page: c.detail?.page || c.page || c.title,
+        loadMs: c.metrics.loadMs ?? c.metrics.ms ?? null,
+        domReadyMs: c.metrics.domReadyMs ?? null,
+        firstPaintMs: c.metrics.firstPaintMs ?? null
+      })) : [],
     assets: copiedAssets,
     source_dir: toPosix(relative(base, sourceDir)),
     source_runs: Array.isArray(meta.runs) ? meta.runs.map(x => x.id) : []
@@ -346,7 +356,7 @@ export function rebuildReportsIndex(base = ROOT) {
     if (!latestByKey.has(key)) latestByKey.set(key, x)
   }
 
-  const modeLabel = m => m === 'project-summary' ? '项目总报告' : m === 'single' ? '单轮走查' : '双轮回归'
+  const modeLabel = m => m === 'project-summary' ? '项目总报告' : m === 'api-single' ? '单轮接口验收' : m === 'single' ? '单轮走查' : '双轮回归'
   const entryFile = x => x.kind === 'project_report' ? '项目总报告.html' : '报告.html'
   const defectLink = x => x.kind === 'project_report' ? `[总览MD](${x.relDir}/项目总报告.md)` : `[缺陷清单](${x.relDir}/缺陷清单.md)`
   const statStr = x => x.kind === 'project_report'
@@ -417,6 +427,9 @@ function loadReportSnapshot(dirPath, base) {
   const totals = result?.totals || meta?.totals || {}
   const issues = result?.issues || meta?.issues || []
   const cases = result?.cases || []
+  const perfSummary = meta?.perfSummary || cases
+    .filter(c => c.metrics && ['loadMs', 'domReadyMs', 'firstPaintMs', 'ms'].some(k => typeof c.metrics[k] === 'number'))
+    .map(c => ({ case: c.id, title: c.title, page: c.detail?.page || c.page || c.title, loadMs: c.metrics.loadMs ?? c.metrics.ms ?? null }))
   return {
     dir: toPosix(relative(base, full)),
     label: meta ? `${meta.date} ${meta.time} (${meta.build || meta.mode})` : basename(full),
@@ -425,7 +438,8 @@ function loadReportSnapshot(dirPath, base) {
     build: result?.build || meta?.build || '—',
     totals,
     issues,
-    cases
+    cases,
+    perfSummary
   }
 }
 
@@ -504,6 +518,26 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
     lines.push('无。')
   }
 
+  // 五、跨日页面/接口耗时对比（识别明显劣化：增幅 >20% 且 >=200ms）
+  const prevPerf = new Map((prev.perfSummary || []).map(p => [p.case, p]))
+  const perfDiff = []
+  for (const cp of (curr.perfSummary || [])) {
+    const pp = prevPerf.get(cp.case)
+    if (!pp || typeof pp.loadMs !== 'number' || typeof cp.loadMs !== 'number') continue
+    const diffMs = cp.loadMs - pp.loadMs
+    const pct = pp.loadMs > 0 ? Math.round((diffMs / pp.loadMs) * 100) : 0
+    const degraded = diffMs >= 200 && pct > 20
+    perfDiff.push({ case: cp.case, page: cp.page || cp.title, prevMs: pp.loadMs, currMs: cp.loadMs, diffMs, pct, degraded })
+  }
+  if (perfDiff.length) {
+    lines.push('', '## 五、页面与接口耗时基线对比', '',
+      '| 用例 | 页面 / 接口 | 旧耗时(ms) | 新耗时(ms) | 变化 | 提示 |',
+      '|---|---|---:|---:|---:|---|')
+    for (const p of perfDiff) {
+      lines.push(`| ${p.case} | ${p.page} | ${p.prevMs} | ${p.currMs} | ${p.diffMs > 0 ? '+' + p.diffMs : p.diffMs} (${p.pct > 0 ? '+' + p.pct : p.pct}%) | ${p.degraded ? '⚠ 明显变慢' : '正常'} |`)
+    }
+  }
+
   const markdown = lines.join('\n') + '\n'
   let savedPath = null
   if (outPath) {
@@ -523,11 +557,13 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
       added: added.length,
       persistent: persistent.length,
       bugsDelta: currBugs - prevBugs,
-      passDelta: (curr.totals.pass ?? 0) - (prev.totals.pass ?? 0)
+      passDelta: (curr.totals.pass ?? 0) - (prev.totals.pass ?? 0),
+      perfDegraded: perfDiff.filter(x => x.degraded).length
     },
     fixed,
     added,
     persistent,
+    perfDiff,
     ...(savedPath ? { output: savedPath } : {}),
     markdown
   }

@@ -77,5 +77,5 @@ export function prepare(projectId, taskId, { root = ROOT, preflight = false } = 
     rules: task.rules.length, candidate_reads: policy.count,
     execution_enabled: false
   }
-  return { summary, project, task, body, policy }
+  return { summary, project, task, body, policy, binding }
 }

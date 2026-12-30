@@ -5,6 +5,8 @@ import { plan } from './planning.mjs'
 import { workOnly } from './status.mjs'
 
 const states = ['可排期','待权限','待数据','待确认']
+const categoryLabels = { functional: '功能', boundary: '边界', ui_interaction: 'UI交互', api_contract: '接口契约', permission: '权限隔离', performance: '性能基线' }
+const catLabel = c => categoryLabels[c.category || 'functional'] || c.category
 const lines = t => t.lines.map(n=>'L'+n).join('、')
 const md = s => String(s).replace(/[<>|\\\x60*_[\]]/g, c=>'\\'+c).replace(/[\r\n]+/g,' ')
 const html = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
@@ -34,7 +36,13 @@ function batchOrder(p) {
   return base + '\n\n当前尚无立即可排期项；解除前置阻塞后建议按以下优先级分批推进：\n' + planned
 }
 function planMd(p) {
-  const chunks = ['# '+md(p.title)+' · 测试计划',md(intro(p)),md(p.objective),md(coverage(p)),
+  const hasCat = p.cases.some(c => c.category && c.category !== 'functional')
+  const catSummary = hasCat
+    ? '测试类别分布：' + Object.entries(categoryLabels)
+        .map(([k, lbl]) => [lbl, p.cases.filter(c => (c.category || 'functional') === k).length])
+        .filter(([, n]) => n > 0).map(([lbl, n]) => lbl + ' ' + n + ' 条').join(' · ') + '。'
+    : null
+  const chunks = ['# '+md(p.title)+' · 测试计划',md(intro(p)),md(p.objective),md(coverage(p)),...(catSummary ? [catSummary] : []),
     '范围为 '+md(p.scope.join('、'))+'。计划经用户确认后才可进入 S4。',
     '| 准备度 | 数量 | 用例编号 |\n|---|---:|---|\n'+states.map(s=>'| '+s+' | '+count(p,s)+' | '+ids(pick(p,s))+' |').join('\n'),
     '### 高优先级阻塞项（'+risk(p).length+'）',
@@ -64,7 +72,7 @@ function casesMd(p) {
   for(const c of p.cases) {
     const t=p.trace.find(t=>t.id===c.rule)
     const detail = ['## '+c.id+'　'+md(c.title),
-      [c.priority,t.target,c.readiness,c.origin,c.rule,lines(t),feature(p,c)].filter(Boolean).join(' · ')]
+      [c.priority,t.target,catLabel(c),c.readiness,c.origin,c.rule,lines(t),feature(p,c)].filter(Boolean).join(' · ')]
     if(c.page) detail.push('**所在页面**　'+md(c.page))
     detail.push('**依据**　'+md(t.basis),
       '**前置与数据**　'+md(c.setup),

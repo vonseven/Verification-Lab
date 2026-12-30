@@ -58,7 +58,7 @@ test('浏览器操作只记类别、计时和结果，敏感内容不能出现�
   const r=collect([base])
   assert.equal(r.totals.steps,2)
   assert.deepEqual(r.runs[0].failedActions,{click:1})
-  assert.equal(r.versions[0].framework,'1.4.0')
+  assert.equal(r.versions[0].framework,'1.5.0')
   assert.equal(r.totals.stepFailures,1)
   assert.equal(r.totals.firstPass,0)
   assert.equal(r.totals.tokens,350)
@@ -206,7 +206,7 @@ test('发行目录实跑 CLI，规划、预检、手工补记、报告、重打�
   assert.equal(summary.phases.find(p=>p.operation==='report').rejected,1)
   const clean=stage(target).target
   assert.ok(!existsSync(join(clean,'runs'))&&!existsSync(join(clean,'reports'))&&!existsSync(join(clean,'insights'))&&!existsSync(join(clean,'projects')))
-  assert.equal(JSON.parse(read(join(clean,'package.json'))).version,'1.4.0')
+  assert.equal(JSON.parse(read(join(clean,'package.json'))).version,'1.5.0')
   assert.ok(!existsSync(join(clean,'.local'))&&!existsSync(join(clean,'inbox')))
   assert.equal(readdirSync(clean,{recursive:true,withFileTypes:true}).filter(f=>f.isFile()).length,shipped.length+2)
 })

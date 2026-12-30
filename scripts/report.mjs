@@ -35,7 +35,8 @@ first = loadTrial(runArgs[0])
 
 const r = singleMode ? summarizeSingle(first) : compare(first, loadTrial(runArgs[1]))
 const { totals: t, repeatTotals: q, cases, runs, issues, envBlocks = [], dataMutations = [] } = r
-const isSingle = r.mode === 'single_walkthrough'
+const isSingle = r.mode === 'single_walkthrough' || r.mode === 'single_api'
+const isApiMode = r.mode === 'single_api' || runs[0]?.context?.mode === 'api'
 const dir = mkdtempSync(join(inspect(ROOT, ['runs'], false, true), 'review-'))
 const write = (file, content) => writeFileSync(join(dir, file), content, { flag: 'wx' })
 const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>','&gt;').replaceAll('"', '&quot;')
@@ -71,12 +72,18 @@ const scope = (r.scope || []).join('、')
 const context = runs[0].context ?? {}
 const isSynthetic = runs.some(g => g.context?.synthetic === true || g.context?.browserTool === 'fixture')
 const env = [r.project, '需求基线 ' + r.baseline, '部署构建 ' + r.build, context.browserTool, context.browser, context.screen?.join(' × '), context.script].filter(Boolean).join('  /  ')
-const modeBanner = isSynthetic ? '离线合成对照' : isSingle ? '阶段性单轮走查（非双轮回归）' : '双轮只读业务验证'
+const modeBanner = isSynthetic
+  ? '离线合成对照'
+  : isApiMode
+    ? (isSingle ? '单轮独立接口验收' : '双轮独立接口回归')
+    : (isSingle ? '阶段性单轮走查（非双轮回归）' : '双轮只读业务验证')
 const modeLimit = isSynthetic
   ? '本报告基于本机离线合成历史记录生成（无真实浏览器或登录标签页参与），附件仅用于核对引用与完整性，不代表实际页面或业务验证结果。'
-  : isSingle
-    ? '本报告为单轮阶段性交互走查结果，未经二次独立复跑核验；确认 Bug 已附复现步骤，差异项需与业务/产品确认口径。'
-    : '在已登录标签页执行。仅核对本页 HTTP(S) 请求。脱敏截图遮挡业务内容，字段比对在遮挡前完成。'
+  : isApiMode
+    ? (isSingle ? '本报告为单轮独立接口契约与边界验收结果，未经二次独立复跑核验；接口认证凭据已脱敏，不落盘。' : '本报告为同设计同构建双轮独立接口回归结果；接口认证凭据已脱敏，不落盘。')
+    : isSingle
+      ? '本报告为单轮阶段性交互走查结果，未经二次独立复跑核验；确认 Bug 已附复现步骤，差异项需与业务/产品确认口径。'
+      : '在已登录标签页执行。仅核对本页 HTTP(S) 请求。脱敏截图遮挡业务内容，字段比对在遮挡前完成。'
 const limits = [
   '执行范围为 ' + scope + '。页面与本次查询响应交叉核对，仍需独立资料验证上游业务事实。',
   '前端文件名仅用于区分批次，不能证明部署与需求版本对应。',
@@ -163,6 +170,19 @@ if (dataMutations.length) {
   md.push('## 测试数据变动与还原台账', '',
     mdTable(['动作', '模块', '脱敏摘要', '是否已还原', '清理说明'], dataMutations.map(m => [cell(m.action), cell(m.module || '—'), cell(m.summary), m.restored ? '已还原' : '仍留存测试环境', cell(m.cleanup || '—')])), '')
 }
+const perfRows = cases.filter(c => c.metrics && ['loadMs', 'domReadyMs', 'firstPaintMs', 'ttfbMs', 'apiSlowestMs', 'ms'].some(k => typeof c.metrics[k] === 'number'))
+if (perfRows.length) {
+  md.push('## 页面与接口耗时基线', '',
+    mdTable(['用例', '场景 / 页面', '整页/接口耗时(ms)', 'DOM就绪(ms)', '首屏(ms)', '最慢子接口(ms)', 'HTTP'],
+      perfRows.map(c => [
+        c.id, cell(c.detail?.page || c.page || c.title),
+        c.metrics.loadMs ?? c.metrics.ms ?? '—',
+        c.metrics.domReadyMs ?? '—',
+        c.metrics.firstPaintMs ?? '—',
+        c.metrics.apiSlowestMs ?? '—',
+        c.metrics.http ?? '—'
+      ])), '')
+}
 const pendingCases = cases.filter(x => !x.outcome)
 md.push('## 待补条件（未执行 / 阻塞 / 待确认）', '',
   pendingCases.length
@@ -224,6 +244,11 @@ const mutHtml = dataMutations.length ? (
   '</tbody></table>'
 ) : ''
 
+const perfHtml = perfRows.length
+  ? '<h2>页面与接口耗时基线</h2><table class="idx-table"><thead><tr><th>用例</th><th>场景 / 页面</th><th>整页/接口耗时 (ms)</th><th>DOM 就绪 (ms)</th><th>首屏 (ms)</th><th>最慢子接口 (ms)</th><th>HTTP</th></tr></thead><tbody>' +
+    perfRows.map(c => '<tr><td><code>' + esc(c.id) + '</code></td><td>' + esc(c.detail?.page || c.page || c.title) + '</td><td>' + esc(c.metrics.loadMs ?? c.metrics.ms ?? '—') + '</td><td>' + esc(c.metrics.domReadyMs ?? '—') + '</td><td>' + esc(c.metrics.firstPaintMs ?? '—') + '</td><td>' + esc(c.metrics.apiSlowestMs ?? '—') + '</td><td>' + esc(c.metrics.http ?? '—') + '</td></tr>').join('') + '</tbody></table>'
+  : ''
+
 const htmlRows = cases.map(c => {
   const issue = issueByCase.get(c.id)
   const bucket = issue ? 'issue' : (c.state === '通过' && (isSingle || c.consistent) ? 'ok' : 'hold')
@@ -277,7 +302,7 @@ write('报告.html', '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><m
   '<div class="kpi">' + cards.map(([name, n]) => '<div>' + name + '<strong>' + n + '</strong></div>').join('') + '</div>' +
   '<nav><a href="缺陷清单.md">差异与缺陷清单 (MD)</a><a href="测试报告.md">完整测试报告 (MD)</a><a href="result.json">结构化结果 (JSON)</a></nav>' +
   '<h2>差异与确认 Bug 专区（共 ' + issues.length + ' 项：已确认 Bug ' + bugsCount + ' 项 / 差异待确认 ' + diffConfirmCount + ' 项）</h2>' +
-  issueTableHtml + issueCardsHtml + envBlockHtml + mutHtml +
+  issueTableHtml + issueCardsHtml + envBlockHtml + mutHtml + perfHtml +
   '<h2>运行记录（北京时间）</h2>' +
   inputs.map((row, i) => '<p><a href="' + file(i, 'observations.json') + '">' + row[0] + '</a>　' + row.slice(1).map(esc).join('　') + '</p>').join('') +
   '<h2>全部用例与证据</h2><div class="filter-bar"><button type="button" class="fbtn active" data-f="all">全部 (' + cases.length + ')</button><button type="button" class="fbtn" data-f="issue">仅看差异与 Bug (' + issues.length + ')</button><button type="button" class="fbtn" data-f="hold">阻塞与未执行 (' + pendingCases.length + ')</button><button type="button" class="fbtn" data-f="ok">已通过 (' + t.pass + ')</button></div>' +
