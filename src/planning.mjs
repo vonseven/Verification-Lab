@@ -161,7 +161,8 @@ export function plan(project, taskId, root = ROOT) {
   }
   const missingRules = [...rules.keys()].filter(id => !covered.has(id))
   requireInput(!missingRules.length, '存在未设计正式用例的验收规则：' + missingRules.join('、'))
-  requireInput(mapped.size === summary.examples.length, '存在未映射的 Feature 实例，请逐行关联')
+  const missingExamples = summary.examples.map(e => e.key).filter(k => !mapped.has(k))
+  requireInput(!missingExamples.length, '存在未映射的 Feature 实例，请逐行关联：' + missingExamples.join('、'))
   const expanded = task.rules.map(r => ({
     ...r, ...traces.get(r.id), target: config.scopes[r.scope].target,
     cases: design.cases.filter(c => c.rule === r.id).map(c => c.id)

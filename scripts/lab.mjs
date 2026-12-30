@@ -14,6 +14,11 @@ const help = [
   'npm run lab -- check <项目标识> <任务标识> [--json]',
   'npm run lab -- preflight <项目标识> <任务标识> [--json]',
   'npm run lab -- intake <项目标识> <任务标识> [--json]',
+  'npm run lab -- inspect-req <项目标识> <任务标识> [--json]',
+  'npm run lab -- scaffold-plan <项目标识> <任务标识> [--merge] [--dry-run] [--json]',
+  'npm run lab -- lint-plan <项目标识> <任务标识> [--json]',
+  'npm run lab -- impact <项目标识> <任务标识> [--from <旧需求路径>] [--rebase-lines] [--accept-shift] [--json]',
+  'npm run lab -- pairwise <参数规格JSON/YAML路径> [--format markdown|gherkin|yaml|json] [--json]',
   'npm run lab -- plan <项目标识> <任务标识> [--json]',
   'npm run lab -- note <项目标识> <任务标识> <manual|adjust|retry|recovered> <原因代码>',
   'npm run lab -- walkthrough-start <项目标识> <任务标识> <构建标识> [--json]',
@@ -41,16 +46,18 @@ const messages = {
 
 function parseFlags(argv) {
   const pos = [], flags = {}
+  const valueFlags = new Set(['--note', '--out', '--limit', '--build', '--format', '--from'])
+  const boolFlags = new Set(['--json', '--errors', '--ui', '--merge', '--dry-run', '--rebase-lines', '--accept-shift'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--json') flags.json = true
-    else if (a === '--errors') flags.errors = true
-    else if (a === '--ui') flags.ui = true
-    else if ((a === '--note' || a === '--out' || a === '--limit' || a === '--build') && i + 1 < argv.length) {
+    if (boolFlags.has(a)) flags[a.slice(2)] = true
+    else if (valueFlags.has(a) && i + 1 < argv.length) {
       flags[a.slice(2)] = argv[++i]
-    } else if (a.startsWith('--note=') || a.startsWith('--out=') || a.startsWith('--limit=') || a.startsWith('--build=')) {
+    } else if (a.startsWith('--') && a.includes('=')) {
       const idx = a.indexOf('=')
-      flags[a.slice(2, idx)] = a.slice(idx + 1)
+      const k = a.slice(0, idx)
+      if (valueFlags.has(k)) flags[k.slice(2)] = a.slice(idx + 1)
+      else pos.push(a)
     } else {
       pos.push(a)
     }
@@ -63,7 +70,7 @@ const json = !!flags.json
 const [command, project, task] = args
 
 const loggedOps = new Set([
-  'init', 'intake', 'check', 'preflight', 'plan', 'handoff',
+  'init', 'intake', 'inspect-req', 'scaffold-plan', 'lint-plan', 'impact', 'check', 'preflight', 'plan', 'handoff',
   'walkthrough-start', 'walkthrough-record', 'walkthrough-finish',
   'api-run', 'chaos-check', 'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
 ])
@@ -86,7 +93,7 @@ async function main(){
     markMaster()
     return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
-  if(maintenance()&&!['example','list','logs','boundaries','chaos-personas'].includes(command))throw Error('maintenance')
+  if(maintenance()&&!['example','list','logs','boundaries','chaos-personas','pairwise'].includes(command))throw Error('maintenance')
   const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
   const { activity, classifyError, logFrameworkError, readLogs, phases, errorKinds }=await import('../src/activity.mjs')
   const { prepare }=await import('../src/admission.mjs')
@@ -128,6 +135,121 @@ async function main(){
         'source_digest '+s.source_digest, 'task_digest '+(s.task_digest ?? '尚未整理验收任务'),
         '下一步由 AI 按 S3测试规划.md 整理规则与设计，未经评审不执行。'
       ].join('\n'))
+    } else if (command === 'inspect-req' && args.length === 3) {
+      const { inspectReq } = await import('../src/plan-assist.mjs')
+      const s = inspectReq(project, task)
+      if (json) console.log(JSON.stringify(s))
+      else {
+        const out = [
+          `# 需求拆解辅助视图 · ${s.project} / ${s.task_id}（${s.mode}，共 ${s.totalLines} 行 / 有效 ${s.nonEmptyLines} 行）`,
+          '', '## 章节结构',
+          ...s.sections.map(sec => `- ${'#'.repeat(Math.max(1, sec.level))} ${sec.title}（L${sec.startLine}-L${sec.endLine}，${sec.nonEmptyLines} 行正文）`),
+          '', `## 歧义与待定词嗅探（${s.ambiguities.length} 处）`,
+          ...(s.ambiguities.length
+            ? s.ambiguities.map(a => `- L${a.line} [${a.kind === 'tbd' ? '待定' : '模糊'}]（${a.terms.join('、')}）：${a.excerpt}`)
+            : ['- 未检测到明显待定或模糊词。']),
+          '', '## 边界与风险线索',
+          ...Object.values(s.boundaryHints).map(g => `- ${g.label}：命中 ${g.totalHits} 行` + (g.items.length ? `（示例行号：${g.items.slice(0, 6).map(x => 'L' + x.line).join('、')}）` : '')),
+          s.recommendedPacks.length ? `推荐参考边界字典：node scripts/lab.mjs boundaries --ui（重点：${s.recommendedPacks.join('、')}）` : ''
+        ].filter(x => x !== '')
+        if (s.featureOverview.length) {
+          out.push('', '## Feature 原件分布', ...s.featureOverview.map(f => `- ${f.file}：${f.scenarios} 场景 / ${f.examples} 实例`))
+        }
+        if (s.taskAlignment) {
+          out.push('', `## 与 tasks/${task}.md 对齐初查（共 ${s.taskAlignment.rulesCount} 条规则）`)
+          if (s.taskAlignment.untrackedFeatureScenarios.length) {
+            out.push('- 尚未录入任务规则的 Feature 场景：' + s.taskAlignment.untrackedFeatureScenarios.join('、'))
+          }
+          if (s.taskAlignment.rulesWithoutFeature.length) {
+            out.push('- 纯 PRD 规则（无对应 Feature）：' + s.taskAlignment.rulesWithoutFeature.join('、'))
+          }
+        }
+        console.log(out.join('\n'))
+      }
+    } else if (command === 'scaffold-plan' && args.length === 3) {
+      const { scaffoldPlan } = await import('../src/plan-assist.mjs')
+      const s = scaffoldPlan(project, task, { merge: !!flags.merge, dryRun: !!flags['dry-run'] })
+      if (json) console.log(JSON.stringify(s))
+      else {
+        console.log([
+          `${s.dryRun ? '[预览未落盘] ' : ''}计划骨架${s.status === 'merged' ? '增量合并' : '首次生成'}完成：${s.path}`,
+          `共 ${s.rules} 条规则、${s.cases} 条用例（本次新增 trace ${s.addedTraces.length} 条、新增用例 ${s.addedCases.length} 条）`,
+          s.obsoleteRules.length ? `已废止旧规则（暂留待核实）：${s.obsoleteRules.join('、')}` : '',
+          s.obsoleteExamples.length ? `已失效旧 Feature 实例：${s.obsoleteExamples.map(x => `${x.caseId}(${x.example})`).join('、')}` : '',
+          ...(s.todo.length ? ['', '待 AI 补充清单：', ...s.todo.map(t => '- ' + t)] : []),
+          ...(s.preview ? ['', '--- YAML 预览 ---', s.preview] : [])
+        ].filter(Boolean).join('\n'))
+      }
+    } else if (command === 'lint-plan' && args.length === 3) {
+      const { lintPlan } = await import('../src/plan-assist.mjs')
+      const s = lintPlan(project, task)
+      if (!s.ok) process.exitCode = 1
+      if (json) console.log(JSON.stringify(s))
+      else {
+        const out = [
+          `计划体检（${s.project} / ${s.task_id}）：${s.ok ? '结构校验通过' : '发现阻断错误'} ｜ 错误 ${s.errors.length} 项 ｜ 质量建议 ${s.warnings.length} 项`
+        ]
+        if (s.errors.length) {
+          out.push('', '【阻断错误（必须修复后才可出评审包）】')
+          for (const e of s.errors) out.push(`- [${e.code}] ${e.message}`)
+        }
+        if (s.warnings.length) {
+          out.push('', '【质量建议（建议评审前完善）】')
+          for (const w of s.warnings) out.push(`- [${w.code}] ${w.message}`)
+        }
+        if (!s.errors.length && !s.warnings.length) out.push('未发现结构错误或常见质量坏味道。')
+        console.log(out.join('\n'))
+      }
+    } else if (command === 'impact' && args.length === 3) {
+      const { analyzeImpact } = await import('../src/plan-assist.mjs')
+      const s = analyzeImpact(project, task, {
+        fromPath: flags.from || null,
+        rebaseLines: !!flags['rebase-lines'],
+        acceptShift: !!flags['accept-shift']
+      })
+      if (json) console.log(JSON.stringify(s))
+      else {
+        const out = [
+          `# 需求变更影响分析 · ${s.project} / ${s.task_id}`,
+          `source_digest：${s.sourceChanged ? '已变化' : '一致'} ｜ task_digest：${s.taskChanged ? '已变化' : '一致'} ｜ 基线来源：${s.baseline ? `${s.baseline.source} (${s.baseline.detail})` : '无历史快照'}`,
+          `规则汇总：未受影响 ${s.summary.unchanged} 条 ｜ 仅行号平移 ${s.summary.shifted} 条 ｜ 实质变更 Suspect ${s.summary.suspect} 条（波及用例 ${s.summary.affectedCases} 条）`
+        ]
+        if (s.shifted.length) {
+          out.push('', '【仅行号平移（原文未变）】')
+          for (const r of s.shifted) out.push(`- ${r.rule}：L[${r.oldLines.join(',')}] → L[${r.newLines.join(',')}]（偏移 ${r.offset >= 0 ? '+' : ''}${r.offset}）`)
+        }
+        if (s.suspect.length) {
+          out.push('', '【Suspect 实质变更（需重点复核）】')
+          for (const r of s.suspect) {
+            out.push(`- ${r.rule}（原 L[${r.oldLines.join(',')}]，原因：${r.reason}）→ 波及用例：${r.affectedCases.map(c => c.id).join('、') || '无'}`)
+            if (r.beforeTexts.length) out.push(`  旧文：${r.beforeTexts.join(' / ')}`)
+            if (r.nearestCandidate) out.push(`  最相近现行（L${r.nearestCandidate.line}，相似度 ${r.nearestCandidate.score}）：${r.nearestCandidate.text}`)
+          }
+        }
+        if (s.addedRules.length || s.removedRules.length || s.addedExamples.length || s.removedExamples.length) {
+          out.push('', '【规则与 Feature 实例增删】')
+          if (s.addedRules.length) out.push('- 新增任务规则：' + s.addedRules.join('、'))
+          if (s.removedRules.length) out.push('- 已删任务规则：' + s.removedRules.join('、'))
+          if (s.addedExamples.length) out.push('- 新增 Feature 实例：' + s.addedExamples.map(e => e.key).join('、'))
+          if (s.removedExamples.length) out.push('- 已删 Feature 实例：' + s.removedExamples.join('、'))
+        }
+        if (s.rebased) out.push('', '【行号自动平移结果】', s.rebased.note)
+        console.log(out.join('\n'))
+      }
+    } else if (command === 'pairwise' && args.length === 2) {
+      const { loadPairwiseSpec, generatePairwise } = await import('../src/plan-assist.mjs')
+      const spec = loadPairwiseSpec(args[1])
+      const fmt = flags.format || (json ? 'json' : 'markdown')
+      const s = generatePairwise(spec, { format: fmt })
+      if (json) console.log(JSON.stringify(s))
+      else {
+        console.log([
+          `# Pairwise 两两正交组合（${s.stats.factorsCount} 维度：全组合 ${s.stats.fullCartesian} 条 → 压缩为 ${s.stats.generated} 条，压缩率 ${s.stats.reductionPercent}%，可达两两覆盖率 ${s.stats.pairCoverage}%）`,
+          s.stats.excludedPairs ? `已按 exclude 约束排除不可达参数对：${s.stats.excludedPairs} 对` : '',
+          '',
+          s.rendered ?? JSON.stringify(s.cases, null, 2)
+        ].filter(x => x !== '').join('\n'))
+      }
     } else if (command === 'plan' && args.length === 3) {
       const { publish } = await import('../src/review.mjs')
       const s = publish(project, task)

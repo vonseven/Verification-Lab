@@ -1,7 +1,8 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { ROOT, ensureDir } from './config.mjs'
-import { plan } from './planning.mjs'
+import { intake, plan } from './planning.mjs'
+import { savePlanSnapshot } from './plan-assist.mjs'
 import { workOnly } from './status.mjs'
 
 const states = ['可排期','待权限','待数据','待确认']
@@ -116,6 +117,8 @@ function reviewHtml(p) {
 export function publish(project, task, root = ROOT) {
   workOnly(root)
   const result = plan(project, task, root)
+  const { lines, summary } = intake(project, task, root)
+  savePlanSnapshot(project, task, result, lines, summary, root)
   const output = {'测试计划.md':planMd(result),'测试用例清单.md':casesMd(result),
     '评审.html':reviewHtml(result),'plan.json':JSON.stringify(result,null,2)+'\n'}
   const folder = mkdtempSync(join(ensureDir(root,['runs']),'s3-'+project+'-'+task+'-'))

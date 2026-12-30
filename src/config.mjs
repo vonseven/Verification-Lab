@@ -67,11 +67,16 @@ function explain(e) {
   }
 }
 
-export function validate(name, data) {
+export function validateAll(name, data) {
   const check = validators[name]
-  if (!check(data)) {
-    const issues = [...new Set(check.errors.map(explain))].slice(0, 6)
-    throw new InputError(name + ' ' + issues.join(' | '))
+  if (check(data)) return []
+  return [...new Set(check.errors.map(explain))]
+}
+
+export function validate(name, data) {
+  const issues = validateAll(name, data)
+  if (issues.length) {
+    throw new InputError(name + ' ' + issues.slice(0, 6).join(' | '))
   }
   return data
 }

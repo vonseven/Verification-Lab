@@ -1,4 +1,4 @@
-# Verification Lab · V1.6.0 综合验证测试母版
+# Verification Lab · V1.7.0 综合验证测试母版
 
 **直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
@@ -6,9 +6,13 @@
 
 即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.6.0 升级要点**：新增**物理隔离、锁定严格只读的受控人格暴力探索引擎**（[chaos.mjs](src/chaos.mjs) + `lab chaos-personas` / `lab chaos-check`）——吸收 `gremlins.js`（固定种子、分人格动作、安全过滤、`gizmo` 熔断）与 `fast-check`（最小窗口回放收敛）成熟范式，零新增第三方依赖：
-- **四重稳妥护栏**：① 首版锁定严格只读（DOM 危险按钮黑名单跳过 + 网络层强制拦截所有非白名单写请求，零污染测试库）；② 模块域名/路径围栏防跳出；③ 三重硬熔断（默认 `40 步 / 120 秒 / 3 致命硬伤`，硬封顶 `100 步 / 300 秒`）；④ 物理隔离主功能状态机（`chaos` 批次不进入 `handoff` 主验收进度、报告独立归入 `latest/<task>-chaos/`，绝不影响正常功能测试稳定性）。
-- **四类实用“瞎用”人格 + 最近 5 步自动最小回放定性**：内置 `impatient`（急性子连点党）、`messy_input`（手残乱填党）、`erratic_nav`（乱切刷新党）、`empty_torture`（空态折磨党）；触发白屏/溢出/JS崩溃/5xx 硬伤后自动提取最后 5 步独立回放，稳定复现才标「已确认 Bug」，单次偶发自动降级为「偶发观察」，杜绝假 Bug 噪音。
+**V1.7.0 升级要点**：全面增强「输入资料 → 测试计划（S3）」确定性辅助与质量门禁引擎（[plan-assist.mjs](src/plan-assist.mjs)），零新增第三方依赖：
+- **一次全量体检（`lab lint-plan`）**：吸收 `gherkin-lint` / `spec-kit /clarify` 思想，不再遇错即停，一次吐出全部结构阻断错误（精确列出漏映射的 Feature 实例 key）与质量建议（模糊预期、`basis` 与 `trace.lines` 行号漂移、缺少异常/边界用例、含待定词却标可排期等）。
+- **机械骨架生成与安全增量合并（`lab scaffold-plan [--merge]`）**：吸收 `spec-kit-bdd` / `OpenSpec` 增量思路，一键生成带正确摘要与 Feature 一一映射的 `plan.yaml` 骨架；迭代加需求时 `--merge` 原样保留旧用例与编号，仅增量补齐新规则/新 Feature 并提示已废止旧项。
+- **规则级变更影响与行号平移（`lab impact [--rebase-lines]`）**：吸收 `Doorstop` Suspect Links 思想，结合 `requirements/_history/` 与本机规则行快照精准区分「未受影响 / 仅行号平移 / 实质变更 Suspect」，支持安全自动平移未变规则的行号并精确点名受波及用例，严禁在存在实质变更时静默跳过评审。
+- **长 PRD 拆解视图与两两正交组合（`lab inspect-req` + `lab pairwise`）**：本地显式查看章节切片、待定/模糊词与边界线索（不破坏 `intake` 脱敏边界）；内置零依赖 Microsoft `PICT` 风格 All-Pairs 组合压缩引擎，直出 Markdown 决策表或 Gherkin `例子:` 表格。
+
+**V1.6.0 能力延续**：物理隔离、锁定严格只读的受控人格暴力探索引擎（[chaos.mjs](src/chaos.mjs) + `lab chaos-personas` / `lab chaos-check`）——四重只读/围栏/熔断/隔离护栏 + 4 类实用“瞎用”人格 + 最近 5 步自动最小回放定性。
 
 **V1.5.0 & V1.4.0 能力延续**：独立接口测试（[api-runner.mjs](src/api-runner.mjs) + `lab api-run`）、轻量页面加载耗时基线与跨日劣化对比（[probes.mjs](src/probes.mjs)）、标准边界字典与 UI 健康探针（`lab boundaries --ui`）、长周期输入留痕（`lab ingest`）、按日自包含交付区 `reports/` 与极轻量诊断日志（`lab logs`）。
 
@@ -61,11 +65,17 @@ node scripts/lab.mjs example
 # 创建空白需求入口，或直接通过 ingest 从 inbox/ 录入并自动留存变更快照
 node scripts/lab.mjs init myapp search
 node scripts/lab.mjs ingest myapp search inbox/myapp/search.md --note "初始脱敏需求" --json
-# 填写或更新需求正文后
+# 填写或更新需求正文后（可用 inspect-req 拆解长文档，scaffold-plan 铺骨架，lint-plan 一次全量体检）
 node scripts/lab.mjs intake myapp search
-# AI 完成项目配置、任务和设计后
+node scripts/lab.mjs inspect-req myapp search
+# AI 完成项目配置、任务和设计后（或先用 scaffold-plan [--merge] 生成/合入骨架）
 node scripts/lab.mjs check myapp search
+node scripts/lab.mjs scaffold-plan myapp search
+node scripts/lab.mjs lint-plan myapp search
 node scripts/lab.mjs plan myapp search
+# 需求迭代变更时做规则级影响分析与行号平移，多条件组合用 pairwise 压缩
+node scripts/lab.mjs impact myapp search
+node scripts/lab.mjs pairwise inbox/myapp/factors.yaml --format gherkin
 # 提供真实测试环境并另行绑定后
 node scripts/lab.mjs preflight myapp search
 # 单轮交互式页面走查（边看边测、实时落盘）与阶段性报告

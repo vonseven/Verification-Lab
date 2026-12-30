@@ -22,6 +22,7 @@ export const kinds = {
 }
 export const phases={
   init:'建立任务',check:'检查任务',intake:'索引需求',preflight:'环境预检',plan:'计划评审',
+  inspect_req:'需求拆解',lint_plan:'计划体检',scaffold_plan:'骨架生成',impact:'变更影响',pairwise:'正交组合',
   handoff:'状态交接',report:'报告输出',
   walkthrough_start:'开启走查',walkthrough_record:'走查记账',walkthrough_finish:'收尾走查',
   project_report:'项目总报告',ingest:'资料入库',index:'索引重建',diff_reports:'跨日对比',
