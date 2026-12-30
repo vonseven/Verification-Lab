@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { parse, stringify } from 'yaml'
@@ -134,4 +134,100 @@ test('Gherkin 正式解析中文规则、两个示例和缺行，拒绝重复 ID
   d.source_digest=entry().summary.source_digest
   save(designFile,stringify(d))
   rejects(build,/不匹配/)
+  rmSync(join(root,path),{force:true})
+})
+
+test('OPT-01：最小范围 task_digest 对新增基线、修改展示名和无关 scope 免疫，改依赖 scope 或白名单精确失效',()=>{
+  const d=fixture()
+  assert.equal(build().cases.length,1)
+  const cfg=parse(read('templates/project.yaml'))
+  cfg.name='展示名称已更新'
+  cfg.baselines.push('edition-2')
+  cfg.scopes.unrelated={title:'无关范围',target:'web',accounts:['reader'],reads:[]}
+  save('projects/library/project.yaml',stringify(cfg))
+  assert.equal(entry().summary.task_digest,d.task_digest)
+  assert.equal(build().cases.length,1)
+
+  // 修改当前任务所选 scope 的 reads 立即失效
+  cfg.scopes.holdings.reads.push({method:'GET',path:'extra'})
+  save('projects/library/project.yaml',stringify(cfg))
+  assert.notEqual(entry().summary.task_digest,d.task_digest)
+  rejects(build,/task_digest/)
+
+  // 恢复 reads，修改 allowed_hosts 亦触发失效
+  const cfg2=parse(read('templates/project.yaml'))
+  cfg2.allowed_hosts=['test.library.invalid']
+  save('projects/library/project.yaml',stringify(cfg2))
+  assert.notEqual(entry().summary.task_digest,d.task_digest)
+  rejects(build,/task_digest/)
+})
+
+test('OPT-05 & OPT-R01 & OPT-S05b：缺正式用例点名规则 ID、阻塞项去双句号、输出 page 与零可排期建议分批顺序',()=>{
+  const d=fixture()
+  d.cases[0].origin='探索'
+  d.cases[0].readiness='待确认'
+  d.cases[0].blocker='规则未定。'
+  save(designFile,stringify(d))
+  rejects(build,/LIB-001/)
+
+  const d2=fixture()
+  d2.cases[0].page='馆藏管理 - 书目查询页 → 结果表格'
+  d2.cases[0].priority='P0'
+  d2.cases[0].readiness='待数据'
+  d2.cases[0].blocker='缺少两馆测试样本。'
+  d2.cases.push({...structuredClone(d2.cases[0]),id:'T-2',priority:'P2',title:'次要校验',blocker:'等待二级权限。'})
+  save(designFile,stringify(d2))
+  const out=report()
+  const planMd=readFileSync(join(root,out.output,'测试计划.md'),'utf8')
+  const casesMd=readFileSync(join(root,out.output,'测试用例清单.md'),'utf8')
+  const html=readFileSync(join(root,out.output,'评审.html'),'utf8')
+  assert.doesNotMatch(planMd,/。。/)
+  assert.match(planMd,/解除前置阻塞后建议按以下优先级分批推进/)
+  assert.match(casesMd,/馆藏管理 - 书目查询页 → 结果表格/)
+  assert.match(html,/馆藏管理 - 书目查询页 → 结果表格/)
+})
+
+test('OPT-S03：单任务支持目录多 .feature 文件与本机绑定数组聚合解析，保留来源文件名和场景名',()=>{
+  const d=fixture()
+  const taskTwoRules=read('templates/task.md').replace(
+    '    expected: 未借出的在架图书应显示可借。',
+    '    expected: 未借出的在架图书应显示可借。\n  - id: LIB-002\n    scope: holdings\n    basis: 第3行\n    expected: 无馆藏时提示未找到。'
+  )
+  save('projects/library/tasks/lookup.md',taskTwoRules)
+  const featA='# language: zh-CN\n功能: 在架查询\n  @LIB-001\n  场景大纲: 在架状态\n    当 查<书>\n    那么 显可借\n    例子:\n      | 书 |\n      | A |\n'
+  const featB='# language: zh-CN\n功能: 空结果处理\n  @LIB-002\n  场景大纲: 空结果提示\n    当 查<空书>\n    那么 显未找到\n    例子:\n      | 空书 |\n      | Z |\n'
+  save('projects/library/requirements/lookup/01-basic.feature',featA)
+  save('projects/library/requirements/lookup/02-empty.feature',featB)
+  const s=entry().summary
+  assert.deepEqual(s.feature_files,['01-basic.feature','02-empty.feature'])
+  assert.equal(s.examples.length,2)
+  assert.equal(s.examples[0].source,'01-basic.feature')
+  assert.equal(s.examples[0].scenarioTitle,'在架状态')
+  assert.equal(s.examples[1].source,'02-empty.feature')
+  assert.equal(s.examples[1].scenarioTitle,'空结果提示')
+
+  d.source_digest=s.source_digest
+  d.task_digest=s.task_digest
+  d.trace=[{rule:'LIB-001',lines:[3]},{rule:'LIB-002',lines:[3]}]
+  d.cases=[
+    {...structuredClone(d.cases[0]),id:'T-1',rule:'LIB-001',origin:'Feature',example:'LIB-001#1'},
+    {...structuredClone(d.cases[0]),id:'T-2',rule:'LIB-002',title:'无结果检查',origin:'Feature',example:'LIB-002#1'}
+  ]
+  save(designFile,stringify(d))
+  const out=report()
+  const casesMd=readFileSync(join(root,out.output,'测试用例清单.md'),'utf8')
+  assert.match(casesMd,/01-basic\.feature/)
+  assert.match(casesMd,/02-empty\.feature/)
+  assert.match(casesMd,/在架状态/)
+  rmSync(join(root,'projects/library/requirements/lookup'),{recursive:true,force:true})
+
+  // 同时验证 .sources.json 支持 feature 路径数组
+  const f1=join(root,'inputs','multi-a.feature'), f2=join(root,'inputs','multi-b.feature'), prdFile=join(root,'inputs','multi.md')
+  save('inputs/multi.md',prd)
+  save('inputs/multi-a.feature',featA)
+  save('inputs/multi-b.feature',featB)
+  save('.local/projects/multifeat/lookup.sources.json',JSON.stringify({project:'multifeat',task_id:'lookup',prd:prdFile,feature:[f1,f2]}))
+  const ms=intake('multifeat','lookup',root).summary
+  assert.deepEqual(ms.feature_files,['multi-a.feature','multi-b.feature'])
+  assert.equal(ms.examples.length,2)
 })

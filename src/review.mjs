@@ -10,7 +10,10 @@ const md = s => String(s).replace(/[<>|\\\x60*_[\]]/g, c=>'\\'+c).replace(/[\r\n
 const html = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
 const feature = (p,c) => {
   const f=p.examples.find(e=>e.key===c.example)
-  return f ? f.key+' · Feature L'+f.line+(f.exampleLine?' · 示例 L'+f.exampleLine:'') : ''
+  if (!f) return ''
+  const src = f.source ? f.source + ' ' : ''
+  const title = f.scenarioTitle ? '「' + f.scenarioTitle + '」' : ''
+  return f.key + ' · ' + src + 'L' + f.line + (f.exampleLine ? ' / 示例 L' + f.exampleLine : '') + (title ? ' ' + title : '')
 }
 const count = (p,s) => p.counts.readiness[s] ?? 0
 const pick = (p,s) => p.cases.filter(c=>c.readiness===s)
@@ -20,14 +23,24 @@ const topics = {prerequisites:'启动条件',method:'测试方法与判定',data
 const intro = p => [p.project_name, '基线 '+p.baseline, p.targets.join(' / '), mode(p), '只读 · 待评审 · 已执行 0 条'].join(' ｜ ')
 const risk = p => p.cases.filter(c=>c.priority==='P0' && c.readiness!=='可排期')
 const coverage = p => p.trace.length+' 条规则，'+(p.examples.length?p.examples.length+' 个 Feature 实例，':'')+p.cases.length+' 条用例。准备度只说明计划条件，不代表执行通过。'
+function batchOrder(p) {
+  const ready = pick(p, '可排期')
+  const base = ['P0', 'P1', 'P2'].map(k => '- ' + k + '　' + ids(ready.filter(c => c.priority === k))).join('\n')
+  if (ready.length > 0) return base
+  const planned = ['P0', 'P1', 'P2'].map(k => {
+    const group = p.cases.filter(c => c.priority === k && c.readiness !== '待确认')
+    return '- ' + k + '（' + group.length + ' 条）　' + ids(group.slice(0, 12)) + (group.length > 12 ? ' 等' : '')
+  }).join('\n')
+  return base + '\n\n当前尚无立即可排期项；解除前置阻塞后建议按以下优先级分批推进：\n' + planned
+}
 function planMd(p) {
   const chunks = ['# '+md(p.title)+' · 测试计划',md(intro(p)),md(p.objective),md(coverage(p)),
     '范围为 '+md(p.scope.join('、'))+'。计划经用户确认后才可进入 S4。',
     '| 准备度 | 数量 | 用例编号 |\n|---|---:|---|\n'+states.map(s=>'| '+s+' | '+count(p,s)+' | '+ids(pick(p,s))+' |').join('\n'),
     '### 高优先级阻塞项（'+risk(p).length+'）',
-    risk(p).map(c=>'- '+c.id+' '+md(c.title)+'。'+md(c.blocker)).join('\n')||'无。',
+    risk(p).map(c=>'- '+c.id+' '+md(c.title).replace(/[。.]+$/,'')+'。'+md(c.blocker)).join('\n')||'无。',
     '### 建议分批顺序',
-    ['P0','P1','P2'].map(k=>'- '+k+'　'+ids(pick(p,'可排期').filter(c=>c.priority===k))).join('\n'),
+    batchOrder(p),
     'P0 优先处理权限与核心正确性，P1 关注功能完整性，P2 补充边界和探索。以上为测试优先级。']
   for(const [k,name] of Object.entries(topics)) chunks.push('## '+name,p[k].map(v=>'- '+md(v)).join('\n')||'无。')
   chunks.push('## 需求与用例对应关系',
@@ -40,20 +53,26 @@ function planMd(p) {
   return chunks.join('\n\n')+'\n'
 }
 function casesMd(p) {
+  const hasPage = p.cases.some(c => c.page)
+  const head = hasPage ? '| 编号 | 优先级 | 所在页面 | 场景 | 规则 | 来源 | 准备度 |\n|---|---|---|---|---|---|---|'
+    : '| 编号 | 优先级 | 场景 | 规则 | 来源 | 准备度 |\n|---|---|---|---|---|---|'
+  const rows = p.cases.map(c => hasPage
+    ? '| ' + [c.id, c.priority, md(c.page || '—'), md(c.title), c.rule, c.origin, c.readiness].join(' | ') + ' |'
+    : '| ' + [c.id, c.priority, md(c.title), c.rule, c.origin, c.readiness].join(' | ') + ' |').join('\n')
   const chunks=['# '+md(p.title)+' · 测试用例清单',md(intro(p)),md(coverage(p)),
-    '[返回测试计划](测试计划.md) · [交互评审](评审.html)',
-    '| 编号 | 优先级 | 场景 | 规则 | 来源 | 准备度 |\n|---|---|---|---|---|---|\n'+
-    p.cases.map(c=>'| '+[c.id,c.priority,md(c.title),c.rule,c.origin,c.readiness].join(' | ')+' |').join('\n')]
+    '[返回测试计划](测试计划.md) · [交互评审](评审.html)', head + '\n' + rows]
   for(const c of p.cases) {
     const t=p.trace.find(t=>t.id===c.rule)
-    chunks.push('## '+c.id+'　'+md(c.title),
-      [c.priority,t.target,c.readiness,c.origin,c.rule,lines(t),feature(p,c)].filter(Boolean).join(' · '),
-      '**依据**　'+md(t.basis),
+    const detail = ['## '+c.id+'　'+md(c.title),
+      [c.priority,t.target,c.readiness,c.origin,c.rule,lines(t),feature(p,c)].filter(Boolean).join(' · ')]
+    if(c.page) detail.push('**所在页面**　'+md(c.page))
+    detail.push('**依据**　'+md(t.basis),
       '**前置与数据**　'+md(c.setup),
       c.steps.map((s,i)=>(i+1)+'. '+md(s)).join('\n'),
       (c.origin==='探索'?'**观察口径**　':'**预期结果**　')+md(c.expected),'**证据**　'+md(c.evidence))
-    if(c.blocker) chunks.push('**暂缓原因**　'+md(c.blocker))
-    if(t.limit) chunks.push('**范围限制**　'+md(t.limit))
+    if(c.blocker) detail.push('**暂缓原因**　'+md(c.blocker))
+    if(t.limit) detail.push('**范围限制**　'+md(t.limit))
+    chunks.push(...detail)
   }
   return chunks.join('\n\n')+'\n'
 }
@@ -64,8 +83,8 @@ function reviewHtml(p) {
   const cards = p.cases.map(c=>{
     const t=p.trace.find(t=>t.id===c.rule)
     return '<details class="case" data-state="'+c.readiness+'" data-priority="'+c.priority+'" data-origin="'+c.origin+'" data-rule="'+c.rule+'">'+
-      '<summary><code>'+c.id+'</code><small>'+c.priority+'</small><strong>'+html(c.title)+'</strong><small>'+c.origin+' · '+c.rule+'</small><em>'+c.readiness+'</em></summary>'+
-      '<section>'+row('依据',[t.basis,lines(t),feature(p,c)].filter(Boolean).join(' · '))+row('规则',t.expected)+row('暂缓原因',c.blocker)+row('前置与数据',c.setup)+
+      '<summary><code>'+c.id+'</code><small>'+c.priority+'</small><strong>'+html(c.title)+(c.page?' <small>['+html(c.page)+']</small>':'')+'</strong><small>'+c.origin+' · '+c.rule+'</small><em>'+c.readiness+'</em></summary>'+
+      '<section>'+row('所在页面',c.page)+row('依据',[t.basis,lines(t),feature(p,c)].filter(Boolean).join(' · '))+row('规则',t.expected)+row('暂缓原因',c.blocker)+row('前置与数据',c.setup)+
       '<ol>'+c.steps.map(s=>'<li>'+html(s)+'</li>').join('')+'</ol>'+row(c.origin==='探索'?'观察口径':'预期结果',c.expected)+row('证据',c.evidence)+row('范围限制',t.limit)+'</section></details>'
   }).join('')
   const filters = Object.entries({state:'准备度',priority:'优先级',origin:'来源',rule:'规则'}).map(([key,label])=>{

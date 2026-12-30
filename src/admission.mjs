@@ -1,6 +1,24 @@
 import { ROOT, readProject, readTask, readBinding, requireInput } from './config.mjs'
 import { compileReads } from './policy.mjs'
 
+function matchHost(hostname, pattern) {
+  const host = hostname.toLowerCase(), pat = pattern.toLowerCase()
+  return pat.startsWith('*.') ? host.endsWith(pat.slice(1)) && host.length > pat.length - 1 : host === pat
+}
+
+function isProdLikeHost(hostname) {
+  return hostname.toLowerCase().split(/[.-]+/).some(seg => seg === 'prod' || seg === 'production')
+}
+
+function checkHost(project, url) {
+  const host = new URL(url).hostname.toLowerCase()
+  if (Array.isArray(project.allowed_hosts) && project.allowed_hosts.length) {
+    requireInput(project.allowed_hosts.some(p => matchHost(host, p)), '本机绑定主机不在项目允许的测试域名白名单内')
+  } else {
+    requireInput(!isProdLikeHost(host), '禁止绑定疑似生产或生产镜像主机名')
+  }
+}
+
 function checkScope(project, task) {
   requireInput(project.baselines.includes(task.baseline), '任务 baseline 未在项目中声明')
   const targets = new Set()
@@ -36,6 +54,8 @@ function checkBinding(project, task, binding) {
     const bound = binding.targets[target]
     requireInput(bound && (target === 'api' || bound.entry), '本机环境缺少目标端或应用入口 ' + target)
     requireInput(bound.api_base || (target !== 'api' && !reads.length), '本机环境缺少接口基址 api_base')
+    if (bound.entry) checkHost(project, bound.entry)
+    if (bound.api_base) checkHost(project, bound.api_base)
   }
 }
 
@@ -53,6 +73,7 @@ export function prepare(projectId, taskId, { root = ROOT, preflight = false } = 
     project: project.project, task: task.task_id, baseline: task.baseline,
     ...(project.browser && task.targets.some(t => t !== 'api') ? { browser: project.browser } : {}),
     targets: task.targets, scope: task.scope, actions: task.allowed_actions,
+    ...(binding?.write_authorized === true ? { write_authorized: true } : {}),
     rules: task.rules.length, candidate_reads: policy.count,
     execution_enabled: false
   }

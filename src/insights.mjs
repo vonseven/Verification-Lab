@@ -13,7 +13,7 @@ const labels={confirmed:'已确认',suspected:'疑似',requirement:'需求不清
   data:'数据',script:'脚本',blocked:'阻塞',yes:'已复现',no:'未复现',unsafe:'不宜复现',unknown:'未核实',
   new:'新建',reused:'直接复用',adapted:'修改后复用',complete:'已结束',interrupted:'中断',open:'未收尾',damaged:'记录不完整'}
 
-export function runSummary(rows,damaged=false){
+export function runSummary(rows,damaged=false,verifiedEvidence=null){
   const first=rows[0],last=rows.at(-1)
   const end=last.type==='end'&&!damaged?last:null
   const status=damaged?'damaged':end?.status??'open'
@@ -30,11 +30,15 @@ export function runSummary(rows,damaged=false){
   if(end?.reason)signals.push(end.reason)
   if(network?.failed)signals.push('network')
   if(network?.blocked)signals.push('guard')
+  if(verifiedEvidence && !verifiedEvidence.ok)signals.push('evidence')
   const counts=tally(rows.map(r=>r.type))
+  const withEvidence=verifiedEvidence&&typeof verifiedEvidence.verifiedDiffWithEvidence==='number'
+    ? verifiedEvidence.verifiedDiffWithEvidence
+    : different.filter(r=>r.shots>0).length
   return {id:first.id,project:first.project,task:first.task,framework:first.framework,at:first.at,status,ms:end?.ms??null,
     last:last.type,lastAction:last.action??null,planned:first.planned,ready:first.ready,executed:results.length,
     passed:results.length-different.length,differences:different.length,
-    withEvidence:different.filter(r=>r.shots>0).length,classification:tally(classify),reproduction:tally(replay),
+    withEvidence,classification:tally(classify),reproduction:tally(replay),
     steps:counts.step??0,stepFailures:failed.length,failedActions:tally(failed.map(r=>r.action)),
     retries:retry.length,retryReasons:tally(retry.map(r=>r.reason)),
     manual:human.length,manualReasons:tally(human.map(r=>r.reason)),adjustments:counts.adjust??0,recovered:counts.recovered??0,
@@ -79,7 +83,6 @@ function totals(runs){
     tokenRuns:runs.filter(r=>r.tokens!==null).length}
 }
 
-// 原因只是排查线索。按批次去重，同一次失败的重试、调整和恢复不会重复放大优先级。
 const advice={
   locator:'对照失败前后的控件状态，优先核对稳定定位与显式等待。',login:'核对登录有效期、交接时机和复用条件。',
   permission:'核对获准身份及独立授权矩阵，不能扩大权限。',environment:'对照部署版本、环境可用性与请求状态。',
@@ -138,7 +141,7 @@ export function render(report){
     '## 按母版版本','',...table('版本',report.versions),
     '## 批次外记录','',...commands.map(x=>'- '+phases[x.operation]+'，成功 '+(x.ok??0)+'，阻塞 '+(x.blocked??0)+'，拒绝 '+(x.rejected??0)+'，耗时 '+x.ms+' ms'),
     '另有人工或 Agent 补记 '+notes.length+' 条（'+reasonsText(tally(notes.map(x=>x.reason)))+'），未混入批次统计。','',
-    '## 数据质量','', '重复记录 '+q.duplicates+'，缺流水的旧批次 '+q.missing+'，损坏文件 '+q.damaged+'，拒读或超限 '+q.skipped+'。',
+    '## 数据质量','', '重复记录 '+q.duplicates+'，缺流水的旧批次 '+q.missing+'，损坏文件 '+q.damaged+'，拒读或超限 '+q.skipped+'，缺失或异常附件 '+(q.missingEvidence??0)+'。',
     '逐批原因、状态与用量见 [summary.json](summary.json)。未收尾也可能表示仍在执行。',''].join('\n')
   const suggestions=['# 母版优化建议','', '仅供人工评审。先验证是否跨项目重复，保留业务预期和原始结果。不自动修改代码或执行命令。','']
   for(const x of recommendations){
@@ -150,6 +153,6 @@ export function render(report){
   for(const x of commands.filter(x=>x.rejected||x.blocked)){
     suggestions.push('','- '+phases[x.operation]+'有 '+(x.rejected??0)+' 次拒绝、'+(x.blocked??0)+' 次阻塞。先核对输入、绑定或报告条件，不能据此认定框架故障。')
   }
-  if(q.damaged||q.missing||q.skipped||t.unfinished)suggestions.push('部分流水缺失、未结束或无法核实。优先补齐记录后再评估。')
+  if(q.damaged||q.missing||q.skipped||q.missingEvidence||t.unfinished)suggestions.push('部分流水或附件缺失、异常、未结束或无法核实。优先补齐核实后再评估。')
   return {'项目运行分析.md':analysis,'母版优化建议.md':suggestions.join('\n'),'summary.json':JSON.stringify(report,null,2)+'\n'}
 }

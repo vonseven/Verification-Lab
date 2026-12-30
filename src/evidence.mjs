@@ -7,6 +7,33 @@ import { reviewText } from './insights.mjs'
 import { workOnly } from './status.mjs'
 import { checkpoint } from './handoff.mjs'
 
+const VALID_VERDICTS = new Set(['bug', 'diff_to_confirm', 'observation'])
+
+function sanitizeDetail(detail) {
+  if (!detail || typeof detail !== 'object') return undefined
+  const out = {}
+  for (const key of ['page', 'kind', 'basisRef', 'expectedPlain', 'actualPlain', 'reason', 'severity']) {
+    if (typeof detail[key] === 'string' && detail[key].trim()) out[key] = detail[key].trim()
+  }
+  if (detail.verdict !== undefined) {
+    requireInput(VALID_VERDICTS.has(detail.verdict), '差异定性 verdict 仅支持 bug、diff_to_confirm、observation')
+    out.verdict = detail.verdict
+  }
+  if (detail.repro !== undefined) {
+    if (typeof detail.repro === 'string' && detail.repro.trim()) {
+      out.repro = { steps: [detail.repro.trim()] }
+    } else if (detail.repro && typeof detail.repro === 'object') {
+      const steps = Array.isArray(detail.repro.steps) ? detail.repro.steps.map(s => String(s).trim()).filter(Boolean) : []
+      const pre = typeof detail.repro.preconditions === 'string' ? detail.repro.preconditions.trim() : ''
+      if (pre || steps.length) out.repro = { ...(pre ? { preconditions: pre } : {}), steps }
+    }
+  }
+  if (out.verdict === 'bug') {
+    requireInput(out.reason && out.repro?.steps?.length > 0, '已确认 Bug 必须填写差异判定说明(reason)与复现步骤(repro.steps)')
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 export function batch(design,build,base=ROOT){
   workOnly(base)
   const parent=ensureDir(base,['runs'])
@@ -16,15 +43,44 @@ export function batch(design,build,base=ROOT){
   const events=journal(dir,design)
   const start=performance.now()
   const data={version:1,run:basename(dir),start:new Date().toISOString(),build,baseline:design.baseline,
-    project:design.project,task:design.task_id,design_digest:design.design_digest,status:'running',context:{},cases:[],evidence:[]}
+    project:design.project,task:design.task_id,design_digest:design.design_digest,status:'running',context:{},
+    cases:[],evidence:[],envBlocks:[],dataMutations:[]}
   writeFileSync(join(dir,'plan.json'),JSON.stringify(design,null,2))
   const save=()=>writeFileSync(join(dir,'observations.json'),JSON.stringify(data,null,2))
-  const record=(id,ok,actual,metrics={},shots=[])=>{
+  const record=(id,ok,actual,metrics={},shots=[],detail=null)=>{
     requireInput(data.status==='running','批次已结束')
-    requireInput(design.cases.some(x=>x.id===id && x.readiness==='可排期') && !data.cases.some(x=>x.id===id),'越界或重复用例')
+    const allowAll=data.context?.mode==='walkthrough'
+    requireInput(design.cases.some(x=>x.id===id && (allowAll||x.readiness==='可排期')) && !data.cases.some(x=>x.id===id),'越界或重复用例')
     requireInput(typeof ok==='boolean' && actual && shots.every(x=>data.evidence.some(a=>a.path===x)),'证据不完整')
-    data.cases.push({id,outcome:ok?'pass':'difference',actual,metrics,shots,at:new Date().toISOString()})
+    const cleanDetail = sanitizeDetail(detail)
+    const row = {id,outcome:ok?'pass':'difference',actual,metrics,shots,at:new Date().toISOString(),
+      ...(cleanDetail?{detail:cleanDetail}:{})}
+    data.cases.push(row)
     events.log('result',{caseNo:events.number(id),ok,shots:shots.length})
+    save()
+  }
+  const addShot=(label,pngBytes)=>{
+    requireInput(data.status==='running','批次已结束')
+    requireInput(/^[A-Za-z0-9-]{1,64}$/.test(label),'截图名称无效')
+    const bytes=Buffer.isBuffer(pngBytes)?pngBytes:Buffer.from(pngBytes)
+    requireInput(bytes.length>=8&&bytes.readUInt32BE()===0x89504e47,'仅允许写入有效脱敏 PNG 图片')
+    const path='evidence/'+label+'.png'
+    writeFileSync(join(dir,path),bytes,{flag:'wx'})
+    data.evidence.push({path,sha256:createHash('sha256').update(bytes).digest('hex'),at:new Date().toISOString(),masked:true})
+    events.log('capture',{index:data.evidence.length})
+    save()
+    return path
+  }
+  const recordBlocked=({category,reason,cases=[],impact=''})=>{
+    requireInput(data.status==='running','批次已结束')
+    requireInput(typeof category==='string'&&category.trim()&&typeof reason==='string'&&reason.trim(),'阻塞类别与原因必填')
+    data.envBlocks.push({category:category.trim(),reason:reason.trim(),cases:Array.isArray(cases)?cases:[],impact:String(impact||'').trim(),at:new Date().toISOString()})
+    save()
+  }
+  const recordMutation=({action,module='',summary,restored=false,cleanup=''})=>{
+    requireInput(data.status==='running','批次已结束')
+    requireInput(typeof action==='string'&&action.trim()&&typeof summary==='string'&&summary.trim(),'数据变动动作与脱敏摘要必填')
+    data.dataMutations.push({action:action.trim(),module:String(module||'').trim(),summary:summary.trim(),restored:Boolean(restored),cleanup:String(cleanup||'').trim(),at:new Date().toISOString()})
     save()
   }
   async function capture(page,label,mask){
@@ -49,12 +105,7 @@ export function batch(design,build,base=ROOT){
       return c.toDataURL('image/png').split(',')[1]
     },{png,info})
     requireInput(redacted,'截图时窗口尺寸变化')
-    const path='evidence/'+label+'.png', bytes=Buffer.from(redacted,'base64')
-    writeFileSync(join(dir,path),bytes,{flag:'wx'})
-    data.evidence.push({path,sha256:createHash('sha256').update(bytes).digest('hex'),at:new Date().toISOString(),masked:true})
-    events.log('capture',{index:data.evidence.length})
-    save()
-    return path
+    return addShot(label,Buffer.from(redacted,'base64'))
   }
   function finish(status,reason){
     requireInput(data.status==='running'&&['complete','interrupted'].includes(status),'批次状态无效或已结束')
@@ -68,5 +119,5 @@ export function batch(design,build,base=ROOT){
     if(design.stage==='S3')checkpoint(design.project,design.task_id,base)
   }
   save()
-  return {data,save,record,capture,finish,event:events.event,step:events.step,watch:events.watch}
+  return {data,save,record,addShot,recordBlocked,recordMutation,capture,finish,event:events.event,step:events.step,watch:events.watch}
 }

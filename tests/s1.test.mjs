@@ -164,3 +164,38 @@ test('未选择的同端范围不进入查询集，即使本机配置同时批�
   assert.equal(policy.count, 1)
   assert.equal(policy.allows({ target: 'api', method: 'GET', url: 'https://library.invalid/queries/archive' }), false)
 })
+
+test('OPT-09：默认拦截含 prod/production 标签段的疑似生产主机，配置 allowed_hosts 时严格按白名单放行', () => {
+  fixture()
+  // 未配置 allowed_hosts 时默认拦截独立 prod / production 段
+  for (const host of ['prod.library.invalid', 'api-prod.library.invalid', 'production.example.invalid']) {
+    save(bindingFile, bindingText.replace('library.invalid', host))
+    rejects(open, /疑似生产/)
+  }
+  // 含 product 等非独立 prod 段的普通测试域不被误杀
+  save(bindingFile, bindingText.replace('library.invalid', 'product-test.library.invalid'))
+  assert.equal(open().summary.status, 'binding_checked')
+
+  // 配置 allowed_hosts 白名单后仅精确主机或通配子域通过
+  const cfg = parse(projectText)
+  cfg.allowed_hosts = ['test.library.invalid', '*.staging.library.invalid']
+  save(projectFile, stringify(cfg))
+
+  save(bindingFile, bindingText.replace('library.invalid', 'test.library.invalid'))
+  assert.equal(open().summary.status, 'binding_checked')
+  save(bindingFile, bindingText.replace('library.invalid', 'api.staging.library.invalid'))
+  assert.equal(open().summary.status, 'binding_checked')
+  save(bindingFile, bindingText.replace('library.invalid', 'staging.library.invalid'))
+  rejects(open, /测试域名白名单/)
+  save(bindingFile, bindingText.replace('library.invalid', 'other.library.invalid'))
+  rejects(open, /测试域名白名单/)
+})
+
+test('OPT-S02：本机测试环境显式声明 write_authorized 时透传摘要，默认不开启', () => {
+  fixture()
+  assert.equal(open().summary.write_authorized, undefined)
+  const env = parse(bindingText)
+  env.write_authorized = true
+  save(bindingFile, stringify(env))
+  assert.equal(open().summary.write_authorized, true)
+})

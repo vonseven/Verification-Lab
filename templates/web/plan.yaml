@@ -3,7 +3,7 @@ project: "library"
 task_id: "lookup"
 baseline: "edition-1"
 source_digest: "560700691f20f69a9a1f5af9b63e209e6c6088b4e95cff262b9630eb1ea83e37"
-task_digest: ed7472117b498e679a3dac8d92dc2ef77b7d85f664e1f202d7caa10e4a00f07f
+task_digest: f909392c4125ec46b02007e9607e7ead98c034f4a0a33db29f282e98b11fc483
 title: "馆藏查询只读验收"
 objective: "验证同一书号下的馆藏归属、逐册展示、借阅状态和无结果处理。"
 method: ["从自然语言需求中逐句区分确认规则与待定问题。只比较批准的数据清单与网页可见结果。","先验证归属，再核对多册、借阅状态和无结果转换。没有环境时只交付设计。"]
@@ -16,6 +16,7 @@ cases:
   - id: "L-01"
     rule: "LIB-01"
     title: "完整书号与馆别隔离"
+    page: "馆藏检索 - 书目查询页 → 结果列表"
     priority: "P0"
     origin: "需求"
     readiness: "待数据"

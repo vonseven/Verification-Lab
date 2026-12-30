@@ -8,6 +8,7 @@
     "version": { "const": "1.0" },
     "project": { "type": "string", "format": "lab-id" },
     "environment": { "const": "test" },
+    "write_authorized": { "type": "boolean" },
     "baseline": { "type": "string", "format": "lab-version" },
     "build": { "type": "string", "format": "lab-text" },
     "accounts": {

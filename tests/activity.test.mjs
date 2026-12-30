@@ -1,14 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,appendFileSync,existsSync,readdirSync,cpSync} from 'node:fs'
-import {join} from 'node:path'
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,appendFileSync,existsSync,readdirSync,copyFileSync,rmSync} from 'node:fs'
+import {dirname,join} from 'node:path'
+import {createHash} from 'node:crypto'
+import {Script} from 'node:vm'
 import {execFileSync} from 'node:child_process'
 import {batch} from '../src/evidence.mjs'
 import {guardedTrial} from '../src/ego-read.mjs'
 import {activity,parseEvents} from '../src/activity.mjs'
 import {collect,publishInsights,archiveBefore} from '../scripts/insights.mjs'
 import {stage,shipped} from '../scripts/template.mjs'
-import {root} from './workspace.mjs'
+import {root,linkDeps} from './workspace.mjs'
 
 const temp=()=>mkdtempSync(join(root,'work-'))
 const design=(project='alpha')=>({project,task_id:'lookup',baseline:'b1',design_digest:'demo',scope:['demo'],
@@ -56,7 +58,7 @@ test('浏览器操作只记类别、计时和结果，敏感内容不能出现�
   const r=collect([base])
   assert.equal(r.totals.steps,2)
   assert.deepEqual(r.runs[0].failedActions,{click:1})
-  assert.equal(r.versions[0].framework,'1.2.0')
+  assert.equal(r.versions[0].framework,'1.3.0')
   assert.equal(r.totals.stepFailures,1)
   assert.equal(r.totals.firstPass,0)
   assert.equal(r.totals.tokens,350)
@@ -97,7 +99,9 @@ test('跨项目建议按不同批次计数，复制目录和重复输入均不�
   }
   const source=join(a,'runs')
   for(const name of readdirSync(source,{recursive:true}).filter(n=>n.endsWith('.jsonl'))){
-    cpSync(join(source,name),join(copy,'runs',name))
+    const dst=join(copy,'runs',name)
+    mkdirSync(dirname(dst),{recursive:true})
+    copyFileSync(join(source,name),dst)
   }
   const r=collect([a,b,a,copy])
   assert.equal(r.groups.length,2)
@@ -168,13 +172,17 @@ test('受控执行自动保存成功和进入页面前中断，保护错误不�
 })
 test('发行目录实跑 CLI，规划、预检、手工补记、报告、重打包均不混入业务数据',()=>{
   const {target}=stageIntoTemporaryCopy()
+  linkDeps(target)
   const run=(file,...args)=>execFileSync(process.execPath,['scripts/'+file+'.mjs',...args],{cwd:target,encoding:'utf8',stdio:'pipe'})
   run('lab','init','alpha','lookup')
   assert.throws(()=>run('lab','intake','alpha','lookup'))
   run('lab','note','alpha','lookup','manual','login')
   const plan=JSON.parse(run('lab','example','--json'))
-  for(const [from,to] of [['project.yaml','project.yaml'],['task.md','tasks/lookup.md']])
-    cpSync(join(target,'templates','web',from),join(target,'projects','library',to))
+  for(const [from,to] of [['project.yaml','project.yaml'],['task.md','tasks/lookup.md']]){
+    const dst=join(target,'projects','library',to)
+    mkdirSync(dirname(dst),{recursive:true})
+    copyFileSync(join(target,'templates','web',from),dst)
+  }
   assert.throws(()=>run('lab','preflight','library','lookup'),e=>e.status===2)
   const sample=join(target,plan.output,'plan.json')
   const d=JSON.parse(read(sample))
@@ -198,14 +206,84 @@ test('发行目录实跑 CLI，规划、预检、手工补记、报告、重打�
   assert.equal(summary.phases.find(p=>p.operation==='report').rejected,1)
   const clean=stage(target).target
   assert.ok(!existsSync(join(clean,'runs'))&&!existsSync(join(clean,'insights'))&&!existsSync(join(clean,'projects')))
-  assert.equal(JSON.parse(read(join(clean,'package.json'))).version,'1.2.0')
+  assert.equal(JSON.parse(read(join(clean,'package.json'))).version,'1.3.0')
   assert.ok(!existsSync(join(clean,'.local'))&&!existsSync(join(clean,'inbox')))
   assert.equal(readdirSync(clean,{recursive:true,withFileTypes:true}).filter(f=>f.isFile()).length,shipped.length+2)
 })
+
+const validPng=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082','hex')
+
+test('OPT-02：insights 核验磁盘 PNG 真伪，缺图或篡改附件计入 missingEvidence 并告警',()=>{
+  const base=temp()
+  const okRun=begin(base)
+  okRun.addShot('real-shot',validPng,true)
+  okRun.record('Q-1',false,'有效附图差异',{},['evidence/real-shot.png'])
+  okRun.finish('complete')
+
+  const badRun=begin(base)
+  badRun.addShot('deleted-shot',validPng,true)
+  badRun.record('Q-1',false,'附件缺失差异',{},['evidence/deleted-shot.png'])
+  badRun.finish('complete')
+  rmSync(join(dir(base,badRun),'evidence','deleted-shot.png'))
+
+  const forgedRun=begin(base)
+  forgedRun.addShot('tampered-shot',validPng,true)
+  forgedRun.record('Q-1',false,'附件篡改差异',{},['evidence/tampered-shot.png'])
+  forgedRun.finish('complete')
+  writeFileSync(join(dir(base,forgedRun),'evidence','tampered-shot.png'),'NOT_A_PNG')
+
+  const r=collect([base])
+  assert.equal(r.totals.differences,3)
+  assert.equal(r.totals.withEvidence,1)
+  assert.equal(r.quality.missingEvidence,2)
+  assert.ok(r.recommendations.some(x=>x.reason==='evidence'))
+})
+
+test('OPT-03 & OPT-R02：离线合成双轮报告声明合成边界，HTML 含差异编号与可解析内联脚本',()=>{
+  const {target}=stageIntoTemporaryCopy()
+  linkDeps(target)
+  const run=(file,...args)=>execFileSync(process.execPath,['scripts/'+file+'.mjs',...args],{cwd:target,encoding:'utf8',stdio:'pipe'})
+  const plan=JSON.parse(run('lab','example','--json'))
+  const d=JSON.parse(read(join(target,plan.output,'plan.json')))
+  d.cases[0].readiness='可排期'
+  const makeRun=()=>{
+    const b=batch(d,'synthetic-1',target)
+    b.data.context={synthetic:true,browserTool:'fixture',script:'synthetic'}
+    b.data.network={probe:true,reads:[],blocked:[]}
+    b.addShot('diff-shot',validPng,true)
+    b.record(d.cases[0].id,false,'页面展示出了他馆条目 B1',{},['evidence/diff-shot.png'],{
+      page:'馆藏检索 - 书目查询页 → 结果列表',
+      verdict:'bug',
+      kind:'跨馆数据越界',
+      expectedPlain:'只显示本馆的 2 册图书',
+      actualPlain:'结果列表第 3 行多出了他馆图书 B1',
+      reason:'未按读者所属馆别过滤，出现跨馆数据泄漏。',
+      repro:{preconditions:'使用本馆读者测试账号登录',steps:['输入书号 A 点击查询','查看结果列表第 3 行']}
+    })
+    b.finish('complete')
+    return b.data.run
+  }
+  const out=run('report',makeRun(),makeRun())
+  const reportName=out.match(/review-[A-Za-z0-9_-]{6}/)[0]
+  const reportDir=join(target,'runs',reportName)
+  const html=read(join(reportDir,'报告.html'))
+  const defects=read(join(reportDir,'缺陷清单.md'))
+  assert.match(html,/离线合成对照/)
+  assert.match(html,/OBS-001/)
+  assert.match(html,/已确认 Bug/)
+  assert.match(html,/data-copy=/)
+  assert.match(defects,/未按读者所属馆别过滤/)
+  const scriptBlock=html.match(/<script>([\s\S]+?)<\/script>/)
+  assert.ok(scriptBlock,'HTML 应包含交互脚本')
+  assert.doesNotThrow(()=>new Script(scriptBlock[1]))
+})
+
 function stageIntoTemporaryCopy(){
   const base=temp()
   for(const f of [...shipped,'package-lock.json']){
-    cpSync(join(import.meta.dirname,'..',f),join(base,f))
+    const dst=join(base,f)
+    mkdirSync(dirname(dst),{recursive:true})
+    copyFileSync(join(import.meta.dirname,'..',f),dst)
   }
   return stage(base)
 }

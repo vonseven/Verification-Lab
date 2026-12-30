@@ -2,9 +2,10 @@ import { readdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from '
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { resolve, parse, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ROOT, ensureDir, inspect, requireInput } from '../src/config.mjs'
+import { ROOT, ensureDir, inspect, requireInput, text } from '../src/config.mjs'
 import { MAX_BYTES, parseEvents } from '../src/activity.mjs'
 import { analyze, render, runSummary } from '../src/insights.mjs'
+import { verifyEvidence } from '../src/results.mjs'
 
 function workspace(path){
   requireInput(typeof path==='string'&&path.trim()&&!/^[\\/]{2}/.test(path)&&!path.slice(2).includes(':'),'仅可指定本地工作区目录')
@@ -13,9 +14,24 @@ function workspace(path){
   return inspect(drive,full.slice(drive.length).split(sep),false,true)
 }
 
+function checkTrialEvidence(base, runName) {
+  const obsPath = inspect(base, ['runs', runName, 'observations.json'], true, false, 4 * 1024 * 1024)
+  if (!obsPath) return null
+  try {
+    const obs = JSON.parse(text(obsPath))
+    const ev = verifyEvidence(runName, obs, base)
+    const diffCases = Array.isArray(obs.cases) ? obs.cases.filter(c => c.outcome === 'difference') : []
+    const verifiedDiffWithEvidence = diffCases.filter(c => Array.isArray(c.shots) && c.shots.some(p => ev.validPaths.has(p))).length
+    return { ok: ev.ok, missing: ev.missing, tampered: ev.tampered, verifiedDiffWithEvidence }
+  } catch {
+    return null
+  }
+}
+
 // 不导入被分析项目的依赖或脚本，不遍历业务数据目录。仅查看两类已知日志位置。
 function* logs(root,quality){
-  const runs=inspect(workspace(root),['runs'],true,true)
+  const base=workspace(root)
+  const runs=inspect(base,['runs'],true,true)
   if(!runs)return
   for(const entry of readdirSync(runs,{withFileTypes:true})){
     const monthly=entry.name==='activity'
@@ -25,6 +41,8 @@ function* logs(root,quality){
       const dir=inspect(runs,[entry.name],false,true)
       const names=readdirSync(dir).filter(s=>monthly?/^\d{4}-(?:0[1-9]|1[0-2])\.jsonl(?:\.gz)?$/.test(s):/^events\.jsonl(?:\.gz)?$/.test(s))
       if(!monthly&&!names.length)quality.missing++
+      const verifiedEvidence = monthly ? null : checkTrialEvidence(base, entry.name)
+      if (verifiedEvidence && !verifiedEvidence.ok) quality.missingEvidence++
       for(const name of names){
         try{
           const file=inspect(dir,[name],false,false,MAX_BYTES+65536)
@@ -32,22 +50,22 @@ function* logs(root,quality){
           const content=name.endsWith('.gz')?gunzipSync(bytes,{maxOutputLength:MAX_BYTES}):bytes
           const parsed=parseEvents(content.toString('utf8'),monthly)
           if(parsed.damaged)quality.damaged++
-          if(parsed.rows.length)yield {...parsed,monthly,file,content}
+          if(parsed.rows.length)yield {...parsed,monthly,file,content,verifiedEvidence}
         }catch{quality.skipped++}
       }
     }catch{quality.skipped++}
   }
 }
-const diagnostics=()=>({damaged:0,missing:0,skipped:0,duplicates:0})
+const diagnostics=()=>({damaged:0,missing:0,skipped:0,duplicates:0,missingEvidence:0})
 export function collect(roots=[ROOT]){
   const quality=diagnostics(), trials=new Map(), history=new Map()
   for(const root of roots){
-    for(const {monthly,rows,damaged} of logs(root,quality)){
+    for(const {monthly,rows,damaged,verifiedEvidence} of logs(root,quality)){
       if(monthly){
         for(const row of rows)if(history.has(row.id))quality.duplicates++
         else history.set(row.id,row)
       }else{
-        const record=runSummary(rows,damaged),prior=trials.get(record.id)
+        const record=runSummary(rows,damaged,verifiedEvidence),prior=trials.get(record.id)
         if(prior){
           quality.duplicates++
           if(prior.ms!==null||record.ms===null)continue

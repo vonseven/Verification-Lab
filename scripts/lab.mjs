@@ -1,7 +1,10 @@
-import { status, describe, maintenance } from '../src/status.mjs'
+import { readFileSync } from 'node:fs'
+import { status, describe, maintenance, markMaster, start as startWorkspace } from '../src/status.mjs'
 
 const help = [
-  'Verification Lab · 离线准入与 S3 规划',
+  'Verification Lab · 离线准入、S3 规划与受控交互走查',
+  'node scripts/lab.mjs start [--json]  在副本内准备依赖并识别任务',
+  'node scripts/lab.mjs mark-master  仅维护者首次登记母版',
   'node scripts/lab.mjs status [项目标识 任务标识] [--json]',
   'node scripts/lab.mjs handoff <项目标识> <任务标识> <reviewed|login|adapter|paused|resume> <计划摘要> [--json]',
   'npm run lab -- list',
@@ -12,8 +15,14 @@ const help = [
   'npm run lab -- intake <项目标识> <任务标识> [--json]',
   'npm run lab -- plan <项目标识> <任务标识> [--json]',
   'npm run lab -- note <项目标识> <任务标识> <manual|adjust|retry|recovered> <原因代码>',
+  'npm run lab -- walkthrough-start <项目标识> <任务标识> <构建标识> [--json]',
+  'npm run lab -- walkthrough-record <批次号> <记录JSON文件路径> [--json]',
+  'npm run lab -- walkthrough-finish <批次号> <complete|interrupted> [--json]',
+  'npm run lab -- project-report <项目标识> [--json]',
+  'npm run lab -- feedback <项目标识> <任务标识> <建议主题> [--json]',
+  'npm run report -- <首轮批次> <复跑批次>  或  npm run report -- --single <走查批次>',
   'npm run insights -- [工作区目录...]',
-  'intake 索引需求与可选 Feature。plan 核对已整理设计并生成评审包。命令均不登录或执行测试。'
+  'intake 索引需求与可选多份 Feature。plan 核对已整理设计并生成评审包。命令均不登录或自动执行业务测试。'
 ].join('\n')
 
 const messages = {
@@ -33,6 +42,15 @@ async function main(){
   if(command==='status'){
     const result=await status(args.slice(1))
     return console.log(json?JSON.stringify(result):describe(result))
+  }
+  if(command==='start'&&args.length===1){
+    const result=await startWorkspace()
+    if(['setup_required','runtime_required'].includes(result.stage))process.exitCode=2
+    return console.log(json?JSON.stringify(result):describe(result))
+  }
+  if(command==='mark-master'&&args.length===1){
+    markMaster()
+    return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
   if(maintenance()&&!['example','list'].includes(command))throw Error('maintenance')
   const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
@@ -73,6 +91,27 @@ async function main(){
         'S3 待评审，未执行。'+s.rules+' 条规则，'+s.examples+' 个 Feature 实例，'+s.cases+' 条用例。',
         Object.entries(s.counts.readiness).map(([k,n])=>k+' '+n).join(' / '),s.output+'/评审.html'
       ].join('\n'))
+    } else if (command === 'walkthrough-start' && args.length === 4) {
+      const { startWalkthrough } = await import('../src/walkthrough.mjs')
+      const s = startWalkthrough(project, task, args[3])
+      console.log(json ? JSON.stringify(s) : '已开启交互走查批次 ' + s.run + '（' + s.cases + ' 条计划用例），请按走查结果逐条记录。')
+    } else if (command === 'walkthrough-record' && args.length === 3) {
+      const { recordWalkthrough } = await import('../src/walkthrough.mjs')
+      const payload = JSON.parse(readFileSync(args[2], 'utf8'))
+      const s = recordWalkthrough(args[1], payload)
+      console.log(json ? JSON.stringify(s) : '已记入批次 ' + s.run + '（' + s.recorded + '）。')
+    } else if (command === 'walkthrough-finish' && (args.length === 3 || args.length === 4)) {
+      const { finishWalkthrough } = await import('../src/walkthrough.mjs')
+      const s = finishWalkthrough(args[1], args[2], args[3])
+      console.log(json ? JSON.stringify(s) : '已收尾走查批次 ' + s.run + '（已记录 ' + s.executed + ' 条），可用 report --single ' + s.run + ' 生成阶段性报告。')
+    } else if (command === 'project-report' && args.length === 2) {
+      const { projectReport } = await import('../src/walkthrough.mjs')
+      const s = projectReport(args[1])
+      console.log(json ? JSON.stringify(s) : '已生成跨模块项目总报告（' + s.modules + ' 模块，确认 Bug ' + s.bugs + '，差异 ' + s.diffs + '）：\n' + s.output + '/项目总报告.html')
+    } else if (command === 'feedback' && args.length === 4) {
+      const { recordFeedback } = await import('../src/walkthrough.mjs')
+      const s = recordFeedback(project, task, args[3])
+      console.log(json ? JSON.stringify(s) : '已创建框架优化反馈草稿 ' + s.path)
     } else {
       requireInput(['check', 'preflight'].includes(command) && args.length === 3,
         '命令或参数有误。请运行 npm run lab -- help')
@@ -80,7 +119,7 @@ async function main(){
       console.log(json ? JSON.stringify(s) : [
         messages[s.status],
         [s.project, s.task, s.baseline, s.targets.join(', '), s.scope.join(', ')].join(' / '),
-        '仅只读，' + s.rules + ' 条验收规则，' + s.candidate_reads + ' 项候选查询。当前命令不执行测试。'
+        (s.write_authorized ? '本机已显式登记测试环境受控写授权，' : '仅只读，') + s.rules + ' 条验收规则，' + s.candidate_reads + ' 项候选查询。当前命令不执行测试。'
       ].join('\n'))
       if (s.status === 'awaiting_environment') process.exitCode = 2
     }
@@ -100,7 +139,8 @@ async function main(){
   }
 }
 await main().catch(e=>{
-  const error=e.message==='maintenance'?'母版维护目录禁止业务操作。请使用不含 .git 的工作副本。':
+  const error=e.message==='maintenance'?'母版维护目录禁止业务操作。请复制已登记的母版文件夹并在副本中启动。':
+    command==='mark-master'?'无法登记母版。请确认是原始 Git 维护目录且有写入权限，未覆盖已有标记。':
     e.code==='ERR_MODULE_NOT_FOUND'?'请运行 status 并检查依赖安装。':'请核对命令、项目和任务标识及工作区文件。'
   if(json)console.log(JSON.stringify({status:'rejected',execution_enabled:false,error}))
   else console.error(error)

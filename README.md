@@ -1,12 +1,14 @@
-# Verification Lab · V1.2 只读测试母版
+# Verification Lab · V1.3.0 只读测试母版
 
-**AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)**，在本目录运行 `node scripts/lab.mjs status --json`。无需历史对话。这个命令不安装依赖、不登录、不写文件。
+**直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
-把解压后的工作副本交给能读写文件、运行命令的 AI。第一次说「读取当前项目，开始测试工作」，换 AI 时打开**同一工作副本**说「接着上次的测试工作继续」。不自动读项目说明的工具可加一句「先读 START_HERE.md」。只给新母版无法接续旧任务。
+第一次说「先读 START_HERE.md，在当前目录开始测试工作」，换 AI 时打开**同一工作副本**说「接着上次的测试工作继续」。只给新母版无法接续旧任务。
 
-Git 仓库用于维护。业务副本用 `npm.cmd run template` 生成的 ZIP 解压取得，保留项目和本地历史，勿把运行资料带回仓库。经授权的 PC Web 测试仅用 Ego，输出计划、带证据的结果和待复核差异，只找问题，不修复业务代码。
+即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.1 增加本地运行记录与跨项目复盘。** 每次执行在批次目录内生成 `events.jsonl` 和 `review.md`。执行前的准入、规划和补记单独保存在 `runs/activity/`。历史副本需要更新框架和适配后才能记录新动作，无法追补旧事件。
+**V1.3.0 升级要点**：重构人类易读的差异与确认 Bug 报告体系（首屏差异/Bug 专区、所在页面、大白话预期/实际双栏对照、为什么算差异判定说明、确认 Bug 必填复现步骤与一键复制提单文本）；新增交互式单轮走查记录器（`walkthrough-start` / `walkthrough-record` / `walkthrough-finish`）与单轮阶段性报告（`report.mjs --single`）；支持测试环境显式受控写授权（`write_authorized`）及数据变动台账、单任务多 `.feature` 原件聚合、`web`/`h5` 多端支持与跨模块项目总报告（`project-report`）、正规框架反馈入口（`feedback`）；同步完成 B01/B02 引擎修复（最小范围 `task_digest` 防误杀、改名不令旧评审包与试跑批次失配、磁盘 PNG 真伪核验、`allowed_hosts` 主机名护栏与同流水防伪复跑）。
+
+**运行记录与跨项目复盘**：每次执行在批次目录内生成 `events.jsonl` 和 `review.md`。执行前的准入、规划和补记单独保存在 `runs/activity/`。历史副本需要更新框架和适配后才能记录新动作，无法追补旧事件。
 
 > 请按《运行复盘》读取我指定的测试工作区。找出重复异常、人工介入和复用瓶颈，分清项目问题与母版候选，列出证据和验证办法。只提交建议，等我确认再修改。
 
@@ -14,9 +16,9 @@ Git 仓库用于维护。业务副本用 `npm.cmd run template` 生成的 ZIP �
 
 ## 第一次使用
 
-1. 原版 ZIP 留一份备份。将它解压到本机普通文件夹，打开其中的 `Verification-Lab`。一份工作区即可管理多个项目。
-2. Windows 安装含 npm 的 Node.js 22 或更新版本，双击 `setup.cmd`。首次会按锁文件安装依赖，执行离线自检并输出一份虚构馆藏查询的评审示例。依赖未缓存时需联网。初始化不会登录业务系统，也不会安装浏览器。
-3. 也可直接用 Codex 等 AI 打开该文件夹，交给它完成自检。提供需求和验收依据即可，不必提供 Feature、源码、密码或测试地址。
+1. 在资源管理器复制干净的母版文件夹到新的业务位置，名称可改。不要剪切、创建快捷方式或覆盖旧工作区。打开直接包含 START_HERE.md 的目录。
+2. 本机需有 Node.js 22+ 和 npm。让具备文件和终端权限的 AI 启动。首次安装按锁文件优先用缓存，缓存不足需联网。只读检查可运行 `node scripts/lab.mjs status --json`。
+3. 在对话中提供需求或把脱敏文档放到副本的 `inbox/` 并指定文件。先给需求和验收依据即可，不必提供 Feature、源码、密码或测试地址。
 
 > 读取 AGENTS.md，使用 Verification Lab 为新项目整理这份需求。只覆盖我指定的模块，先生成测试计划、用例清单及待确认事项。没有确认的预期不要推测。等我确认范围后再用 Ego 只读测试。只发现、复现和记录 Bug，不修复业务代码。全程不使用 agent-product。
 
@@ -31,13 +33,15 @@ Git 仓库用于维护。业务副本用 `npm.cmd run template` 生成的 ZIP �
 | 回归 | 复用指定项目和任务的已审脚本，核对版本和数据条件，保留新旧结果，不重写预期。 |
 | 新系统 | 建立独立项目，只参考本次授权资料。不要沿用其他项目的地址、账号、权限或用例。 |
 
-**结果在哪里**　评审文件在 `runs/s3-*/`。执行观测及脱敏图片在 `runs/trial-*/`。两个可比较批次的报告在 `runs/review-*/`。相对链接依赖原目录，移动历史报告时保留相应批次。示例全部放在 `runs/example-*/`，不计入实际项目。
+**结果在哪里**　评审文件在 `runs/s3-*/`。执行观测及脱敏图片在 `runs/trial-*/`。双轮对比报告或单轮阶段走查报告在 `runs/review-*/`。跨模块项目总报告在 `runs/project-<项目>-*/`（含 `项目总报告.html` 与 `项目总报告.md`）。相对链接依赖原目录，移动历史报告时保留相应批次。示例全部放在 `runs/example-*/`，不计入实际项目。
 
 [需求和规划流程](S3测试规划.md) · [项目配置及环境规范](项目接入.md) · [Web 任务样例](templates/web/task.md) · [用例设计样例](templates/web/plan.yaml)
 
 ## 维护与自检
 
-普通使用可交给 AI。以下命令在工程根目录执行。
+**仅维护者**在全新 Git 母版首次启用整目录复制时运行一次 `node scripts/lab.mjs mark-master`。它将原目录的文件系统标识写入本机 `.git/verification-lab-master`，不写绝对路径，不随 Git 提交。同一卷内改名仍保护原件。直接复制时新目录标识不同，自动识别为工作副本。无 .git 的普通副本也能使用。未登记的仓库、链接工作树和标记异常的目录默认受保护。跨盘迁移母版后先核对模式。
+
+以下业务命令在副本根目录执行。母版维护时可手动运行 `setup.cmd --quiet` 完成安装、自检和示例，日常使用无需这一步。
 
 ```powershell
 # 列出已配置项目。新母版允许没有任何项目。
@@ -53,7 +57,15 @@ node scripts/lab.mjs check myapp search
 node scripts/lab.mjs plan myapp search
 # 提供真实测试环境并另行绑定后
 node scripts/lab.mjs preflight myapp search
-# 自检及重新生成空白母版
+# 单轮交互式页面走查（边看边测、实时落盘）与阶段性报告
+node scripts/lab.mjs walkthrough-start myapp search 2026.01 --json
+node scripts/lab.mjs walkthrough-record <trial目录名> <记录JSON文件路径> --json
+node scripts/lab.mjs walkthrough-finish <trial目录名> complete --json
+node scripts/report.mjs --single <trial目录名>
+# 跨模块项目级总报告与脱敏框架反馈
+node scripts/lab.mjs project-report myapp --json
+node scripts/lab.mjs feedback myapp search "报告阅读体验优化" --json
+# 可选自检及白名单分发
 npm.cmd test
 npm.cmd run template
 ```
@@ -67,9 +79,9 @@ Windows 再次打包时，`dist/v1-*/` 下生成全新 ZIP 及对应目录。只
 - 账户、环境和来源精确绑定放在 `.local/projects/<项目>/`，授权资料留在指定位置。项目配置、任务、计划和适配放在 `projects/<项目>/`。涉及真实数据的资料不要提交或打包。建议保留可迁移的脱敏验收依据。
 - 先在授权范围用 Ego 走查，确认实际入口、控件、页面状态、等待条件和查询语义。项目适配的入口接收当前 Ego 的 `page`。通过 [review 与 guarded](src/ego-read.mjs) 复核已审设计摘要、精确页面、静态资源和查询白名单。在项目侧提供 `env.doc`、`env.asset(url,type)`。有查询时还要提供同步 `env.decode({path,method,http,body})` 返回 `{ok,data}`。不得在通用层添加项目路径、状态码或资料。仅批准的安全 GET 静态脚本可作拦截对照。
 - `guarded(page,env,work)` 仅保护受控页面期间可拦截的 HTTP(S) 请求。通过 `work({log,drain,until,responses})` 消费事件，使用条件等待，定期处理暂停的请求。在页面级保护不足、身份不明或无安全对照时停止，不能通过提交写操作试探。优先只读身份，禁止生产、支付和无人值守。
-- 新项目用 [guardedTrial](src/ego-read.mjs) 自动管理批次、网络摘要、中断和复盘。使用回调提供的页面对象记录常用操作。已有 [batch](src/evidence.mjs) 适配仍支持原接口，需按[接入说明](运行复盘.md)补充操作和异常记录。记录脱敏的 `data.context`。用 `capture(page,label,mask)` 提供当前视口的遮挡框，先在本机核对脱敏。以 `record(id,ok,actual,metrics,shots)` 逐条保存实测结果。出现差异需附截图并人工复核。不得把脚本、登录或环境异常报成业务 Bug。
-- 用 `node scripts/report.mjs 首轮批次目录名 复跑批次目录名` 生成 HTML、Markdown、JSON 和差异清单。只接受同设计、同构建标记的两批完整结果。仅传 `trial-...` 目录名。首轮与复跑都保留，差异不会自动确认为缺陷。无已知缺陷清单时不计算真实检出率。
+- 新项目用 [guardedTrial](src/ego-read.mjs) 自动管理批次、网络摘要、中断和复盘；人工辅助探索或单轮边看边测可使用 [walkthrough](src/walkthrough.mjs) 与 `walkthrough-start / record / finish` 命令行。使用回调提供的页面对象记录常用操作。已有 [batch](src/evidence.mjs) 适配仍支持原接口，需按[接入说明](运行复盘.md)补充操作和异常记录。记录脱敏的 `data.context`。用 `capture(page,label,mask)` 提供当前视口的遮挡框，先在本机核对脱敏。以 `record(id,ok,actual,metrics,shots,detail)` 逐条保存实测结果；存在差异或确认 Bug 时，必须通过 `detail` 写清所在页面、大白话预期与实际、为什么算差异的判定说明，确认 Bug 须补充前置条件与分步复现步骤并附有效脱敏 PNG 截图。不得把脚本、登录、超时或环境异常报成业务 Bug（应使用环境阻塞记录单列）。
+- 双轮正式报告用 `node scripts/report.mjs 首轮批次目录名 复跑批次目录名` 生成 HTML、Markdown、JSON 和缺陷清单。`report` 严格校验两批为不同目录且不同 `events.jsonl` 批次 UUID、均已完整收尾（含完整计划用例且无缺图/损坏 PNG）、同项目同任务、同计划内容（仅 `project_name` 展示名变更除外）、同 `build` 标记、同样本来源模式。单轮交互走查阶段性报告用 `node scripts/report.mjs --single 批次目录名`，会醒目标注单轮未复跑边界。首轮与复跑都保留，未明确判定为确认 Bug 的差异默认保持待确认，无已知缺陷清单时不计算真实检出率。
 
 ## 能力边界
 
-当前提供只读 Web 测试基础能力。每个新系统需单独完成受控浏览器接入及业务断言。协议可描述 API 或 H5，母版未内置通用 H5、独立 API 或真机执行器。内置示例仅证明离线流程可运行。未连接实际系统时不得声明实际业务验证通过。
+当前提供只读 Web 与 H5 页面的测试规划、受控执行与走查证据体系；支持在测试环境显式声明 `write_authorized: true` 并在报告中附《测试数据变动与还原台账》。每个新系统需单独完成受控浏览器接入及业务断言。母版未内置独立 API 压测或真机执行器。内置示例及合成自检仅证明离线流程可运行。未连接实际系统时不得声明实际业务验证通过。

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { ROOT, isId, requireInput, inspect, ensureDir, text } from './config.mjs'
 import { intake, plan } from './planning.mjs'
 import { prepare } from './admission.mjs'
+import { verifyEvidence } from './results.mjs'
 import { workOnly } from './status.mjs'
 
 const next={
@@ -21,14 +22,21 @@ const next={
   adapter:'核对本次授权、身份、样本与项目适配。只在已授权的 Ego 页面走查。',
   paused:'任务已暂停。先核对暂停原因，收到明确继续指令后再推进。',
   verify:'重新确认执行范围、部署、Ego 能力、登录和只读保护。先核对样本，缺失项保留阻塞。',
-  unsupported:'当前执行入口仅支持已适配的 Ego PC Web。保留规划，说明其他端限制。',
+  unsupported:'当前执行入口仅支持已适配的 Ego Web/H5 端。保留规划，说明其他端限制。',
   interrupted:'上批未完整结束。先核对最后事件及现有进程，不重复操作。确认安全后另开新批。',
-  repeat:'已有一次完整批次。先核对差异和证据，同设计同构建的安全复跑需当次授权。',
-  report:'找到候选复跑记录。用 report 校验批次、构建与证据后再输出报告。',
+  repeat:'已有一次完整批次。先核对差异和证据，可输出单轮阶段报告，同设计同构建的安全复跑需当次授权。',
+  report:'找到候选复跑记录。用 report 校验批次、构建与证据后再输出正式双轮报告。',
   regression:'已有对应报告。先阅读结论和未覆盖项，按新指令复用资产或对需求变更重新评审。'
 }
 const statePath=(p,t)=>['.local','projects',p,'handoff',t]
 const safeDigest=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s)
+// 剥离纯展示字段 project_name，避免仅修改项目中文显示名导致既有评审包和历史试跑批次失配（OPT-08）
+const stripDisplay=o=>{
+  if(!o||typeof o!=='object')return o
+  const {project_name,...rest}=o
+  return rest
+}
+const samePlan=(a,b)=>JSON.stringify(stripDisplay(a))===JSON.stringify(stripDisplay(b))
 function directories(root,parts){
   const dir=inspect(root,parts,true,true)
   return dir?readdirSync(dir,{withFileTypes:true}).filter(e=>!e.isSymbolicLink()):[]
@@ -84,13 +92,15 @@ function history(root,d){
       if(record.design_digest!==d.design_digest)continue
       const time=statSync(meta).mtimeMs
       if(isReport){
-        if(file('报告.html')&&file('测试报告.md')&&file('缺陷清单.md'))reports.push({folder,time,ids:record.runs.map(x=>x.id)})
+        if(file('报告.html')&&file('测试报告.md')&&file('缺陷清单.md'))reports.push({folder,time,mode:record.mode,ids:record.runs.map(x=>x.id)})
       }else if(record.project===d.project&&trial&&record.task===d.task_id&&record.run===e.name){
-        if(!Array.isArray(record.cases)||JSON.stringify(JSON.parse(text(file('plan.json'))))!==JSON.stringify(d))throw Error()
+        if(!Array.isArray(record.cases)||!samePlan(JSON.parse(text(file('plan.json'))),d))throw Error()
+        const evCheck=verifyEvidence(e.name,record,root)
+        if(!evCheck.ok)out.warning='存在声明附件缺失或已变化的历史批次，请先核查证据完整性。'
         trials.push({id:e.name,folder,time:Date.parse(record.start)||time,status:record.status,build:record.build,
-          script:record.context?.script,executed:record.cases.length})
+          script:record.context?.script,executed:record.cases.length,evidenceOk:evCheck.ok})
       }else if(!trial&&record.task_id===d.task_id&&record.project===d.project&&
-        JSON.stringify(record)===JSON.stringify(d)&&file('评审.html')&&file('测试计划.md')&&file('测试用例清单.md')){
+        samePlan(record,d)&&file('评审.html')&&file('测试计划.md')&&file('测试用例清单.md')){
         if(!out.review||time>out.review.time)out.review={folder,time}
       }
     }catch{if(!isReport)out.warning='有历史批次无法读取，请核查后再接续。'}
@@ -103,11 +113,12 @@ function history(root,d){
   out.run=last.folder
   out.executed=last.executed
   if(last.status!=='complete')return {...out,phase:'interrupted'}
-  const pair=trials.find(x=>x!==last&&x.status==='complete'&&x.build===last.build&&x.script===last.script)
+  if(!last.evidenceOk)return {...out,phase:'repeat'}
+  const pair=trials.find(x=>x!==last&&x.status==='complete'&&x.evidenceOk&&x.build===last.build&&x.script===last.script)
   if(!pair)return {...out,phase:'repeat'}
   out.compare=[pair.id,last.id]
   const report=reports.find(x=>x.ids.length===2&&x.ids[1]===last.id&&
-    trials.some(r=>r!==last&&r.id===x.ids[0]&&r.status==='complete'&&r.build===last.build&&r.script===last.script))
+    trials.some(r=>r!==last&&r.id===x.ids[0]&&r.status==='complete'&&r.evidenceOk&&r.build===last.build&&r.script===last.script))
   return {...out,report:report?.folder,phase:report?'regression':'report'}
 }
 
@@ -129,6 +140,8 @@ export function progress(p,t,root=ROOT,override){
     if(!assessment)return at('design')
     row.baseline=assessment.task.baseline
     if(!inspect(root,['projects',p,'plans',t+'.yaml'],true))return at('plan')
+    try{row.environment=prepare(p,t,{root,preflight:true}).summary.status}
+    catch{row.environment='invalid'}
     let d
     try{d=plan(p,t,root)}catch{return at('changed')}
     row.plan={digest:d.design_digest,cases:d.cases.length,readiness:d.counts.readiness,questions:d.questions.length}
@@ -137,13 +150,12 @@ export function progress(p,t,root=ROOT,override){
     if(details.warning)return at('blocked')
     if(!row.review)return at('publish')
     row.reviewed=prev.reviewed===d.design_digest
-    try{row.environment=prepare(p,t,{root,preflight:true}).summary.status}
-    catch{row.environment='invalid'}
     if(phase==='interrupted')return at(phase)
     if(row.reviewed&&prev.hint==='paused')return at('paused')
     if(phase)return at(phase)
     if(!row.reviewed)return at('pending_review')
-    if(d.targets.join()!=='web'||assessment.project.browser!=='ego-browser')return at('unsupported')
+    const egoSupported=d.targets.every(x=>['web','h5'].includes(x))&&assessment.project.browser==='ego-browser'
+    if(!egoSupported)return at('unsupported')
     if(row.environment!=='binding_checked')return at('environment')
     return at(prev.hint??'verify')
   }catch{return at('blocked')}
