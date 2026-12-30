@@ -1,4 +1,4 @@
-# Verification Lab · V1.5.0 综合验证测试母版
+# Verification Lab · V1.6.0 综合验证测试母版
 
 **直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
@@ -6,12 +6,11 @@
 
 即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.5.0 升级要点**：从纯页面功能测试扩展为「Web / H5 功能 + 独立 API 契约 + 轻量页面加载耗时基线 + 边界与 UI 交互健康探针」一体化轻量母版（继续坚持零新增第三方依赖）：
-- **独立接口测试执行器**（[api-runner.mjs](src/api-runner.mjs) + `lab api-run`）：正式打通 `target: api` 执行闭环，复用 Node 22 原生 `fetch`、项目白名单与 `allowed_hosts` 安全护栏，支持只读接口及 `write_authorized: true` 下的受控写接口与变动台账，直出 8 要素报告与 `reports/` 交付包；
-- **轻量页面加载耗时基线**（[probes.mjs](src/probes.mjs) + `project.yaml` 可选 `perf_budget`）：通过浏览器原生 Performance API 采样中位数（首屏/DOM 就绪/整页加载/最慢子接口），自动渲染报告「页面与接口耗时基线表」，并接入 `lab diff-reports` 识别跨日耗时明显劣化；
-- **边界测试规范与 UI 交互健康探针**（[probes.mjs](src/probes.mjs) + `lab boundaries`）：内置脱敏边界输入字典（文本/数值/日期/分页）与 UI 交互检查清单，`plan.yaml` 用例支持 `category` 分类（功能/边界/UI交互/接口契约/权限隔离/性能基线），探针自动捕获白屏、横向溢出、控件裁切、未处理 `pageerror` 与 5xx 致命异常（不做脆弱像素 Diff）。
+**V1.6.0 升级要点**：新增**物理隔离、锁定严格只读的受控人格暴力探索引擎**（[chaos.mjs](src/chaos.mjs) + `lab chaos-personas` / `lab chaos-check`）——吸收 `gremlins.js`（固定种子、分人格动作、安全过滤、`gizmo` 熔断）与 `fast-check`（最小窗口回放收敛）成熟范式，零新增第三方依赖：
+- **四重稳妥护栏**：① 首版锁定严格只读（DOM 危险按钮黑名单跳过 + 网络层强制拦截所有非白名单写请求，零污染测试库）；② 模块域名/路径围栏防跳出；③ 三重硬熔断（默认 `40 步 / 120 秒 / 3 致命硬伤`，硬封顶 `100 步 / 300 秒`）；④ 物理隔离主功能状态机（`chaos` 批次不进入 `handoff` 主验收进度、报告独立归入 `latest/<task>-chaos/`，绝不影响正常功能测试稳定性）。
+- **四类实用“瞎用”人格 + 最近 5 步自动最小回放定性**：内置 `impatient`（急性子连点党）、`messy_input`（手残乱填党）、`erratic_nav`（乱切刷新党）、`empty_torture`（空态折磨党）；触发白屏/溢出/JS崩溃/5xx 硬伤后自动提取最后 5 步独立回放，稳定复现才标「已确认 Bug」，单次偶发自动降级为「偶发观察」，杜绝假 Bug 噪音。
 
-**V1.4.0 能力延续**：长周期输入/输出文件生命周期规范（`lab ingest` + `requirements/_history/`、`reports/` 按日自包含交付区与 `latest/` 零裂图、总索引 `lab index` 与跨日回归对比 `lab diff-reports`）及极轻量使用与脱敏故障诊断日志（`lab logs`）。
+**V1.5.0 & V1.4.0 能力延续**：独立接口测试（[api-runner.mjs](src/api-runner.mjs) + `lab api-run`）、轻量页面加载耗时基线与跨日劣化对比（[probes.mjs](src/probes.mjs)）、标准边界字典与 UI 健康探针（`lab boundaries --ui`）、长周期输入留痕（`lab ingest`）、按日自包含交付区 `reports/` 与极轻量诊断日志（`lab logs`）。
 
 **V1.3.0 能力延续**：人类易读 8 要素差异与确认 Bug 报告体系（首屏专区、大白话预期/实际双栏对照、差异判定说明、确认 Bug 必填复现步骤与一键复制提单文本）；交互式单轮走查记录器（`walkthrough-start/record/finish`）与单轮阶段性报告（`report.mjs --single`）；测试环境显式受控写授权（`write_authorized`）及数据变动台账、多 `.feature` 原件聚合、`web`/`h5` 多端与跨模块项目总报告、正规框架反馈入口（`feedback`）及 B01/B02 全部引擎修复。
 
@@ -74,9 +73,11 @@ node scripts/lab.mjs walkthrough-start myapp search 2026.01 --json
 node scripts/lab.mjs walkthrough-record <trial目录名> <记录JSON文件路径> --json
 node scripts/lab.mjs walkthrough-finish <trial目录名> complete --json
 node scripts/report.mjs --single <trial目录名>
-# 独立接口测试与标准边界字典 / UI 交互清单
+# 独立接口测试、边界字典与受控人格暴力探索只读预检
 node scripts/lab.mjs api-run myapp holdings inbox/myapp/api-spec.json --build 2026.01 --json
 node scripts/lab.mjs boundaries --ui
+node scripts/lab.mjs chaos-personas
+node scripts/lab.mjs chaos-check myapp search --json
 # 长周期报告索引、跨日回归对比、跨模块总报告、轻量日志诊断与框架反馈
 node scripts/lab.mjs index --json
 node scripts/lab.mjs diff-reports <旧报告目录> <新报告目录>

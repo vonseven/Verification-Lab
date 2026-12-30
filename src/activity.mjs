@@ -25,7 +25,7 @@ export const phases={
   handoff:'状态交接',report:'报告输出',
   walkthrough_start:'开启走查',walkthrough_record:'走查记账',walkthrough_finish:'收尾走查',
   project_report:'项目总报告',ingest:'资料入库',index:'索引重建',diff_reports:'跨日对比',
-  api_run:'接口测试',boundaries:'边界字典',
+  api_run:'接口测试',boundaries:'边界字典',chaos_check:'暴力预检',
   feedback:'框架反馈',logs:'日志诊断'
 }
 export const errorKinds={

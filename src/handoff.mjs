@@ -89,6 +89,7 @@ function history(root,d){
         continue
       }
       const record=JSON.parse(text(meta))
+      if(trial&&record.context?.mode==='chaos')continue
       if(record.design_digest!==d.design_digest)continue
       const time=statSync(meta).mtimeMs
       if(isReport){

@@ -35,8 +35,9 @@ first = loadTrial(runArgs[0])
 
 const r = singleMode ? summarizeSingle(first) : compare(first, loadTrial(runArgs[1]))
 const { totals: t, repeatTotals: q, cases, runs, issues, envBlocks = [], dataMutations = [] } = r
-const isSingle = r.mode === 'single_walkthrough' || r.mode === 'single_api'
+const isSingle = r.mode === 'single_walkthrough' || r.mode === 'single_api' || r.mode === 'single_chaos'
 const isApiMode = r.mode === 'single_api' || runs[0]?.context?.mode === 'api'
+const isChaosMode = r.mode === 'single_chaos' || runs[0]?.context?.mode === 'chaos'
 const dir = mkdtempSync(join(inspect(ROOT, ['runs'], false, true), 'review-'))
 const write = (file, content) => writeFileSync(join(dir, file), content, { flag: 'wx' })
 const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>','&gt;').replaceAll('"', '&quot;')
@@ -74,16 +75,20 @@ const isSynthetic = runs.some(g => g.context?.synthetic === true || g.context?.b
 const env = [r.project, '需求基线 ' + r.baseline, '部署构建 ' + r.build, context.browserTool, context.browser, context.screen?.join(' × '), context.script].filter(Boolean).join('  /  ')
 const modeBanner = isSynthetic
   ? '离线合成对照'
-  : isApiMode
-    ? (isSingle ? '单轮独立接口验收' : '双轮独立接口回归')
-    : (isSingle ? '阶段性单轮走查（非双轮回归）' : '双轮只读业务验证')
+  : isChaosMode
+    ? '受控人格暴力探索（严格只读 · seed ' + (context.seed ?? '—') + '）'
+    : isApiMode
+      ? (isSingle ? '单轮独立接口验收' : '双轮独立接口回归')
+      : (isSingle ? '阶段性单轮走查（非双轮回归）' : '双轮只读业务验证')
 const modeLimit = isSynthetic
   ? '本报告基于本机离线合成历史记录生成（无真实浏览器或登录标签页参与），附件仅用于核对引用与完整性，不代表实际页面或业务验证结果。'
-  : isApiMode
-    ? (isSingle ? '本报告为单轮独立接口契约与边界验收结果，未经二次独立复跑核验；接口认证凭据已脱敏，不落盘。' : '本报告为同设计同构建双轮独立接口回归结果；接口认证凭据已脱敏，不落盘。')
-    : isSingle
-      ? '本报告为单轮阶段性交互走查结果，未经二次独立复跑核验；确认 Bug 已附复现步骤，差异项需与业务/产品确认口径。'
-      : '在已登录标签页执行。仅核对本页 HTTP(S) 请求。脱敏截图遮挡业务内容，字段比对在遮挡前完成。'
+  : isChaosMode
+    ? '本报告为严格只读受控人格暴力探索结果（DOM 危险按钮跳过 + 网络层写拦截，零污染测试库）；触发异常均经最近 ' + (context.replayWindow ?? 5) + ' 步最小窗口自动回放定性，不替代业务规则验收。'
+    : isApiMode
+      ? (isSingle ? '本报告为单轮独立接口契约与边界验收结果，未经二次独立复跑核验；接口认证凭据已脱敏，不落盘。' : '本报告为同设计同构建双轮独立接口回归结果；接口认证凭据已脱敏，不落盘。')
+      : isSingle
+        ? '本报告为单轮阶段性交互走查结果，未经二次独立复跑核验；确认 Bug 已附复现步骤，差异项需与业务/产品确认口径。'
+        : '在已登录标签页执行。仅核对本页 HTTP(S) 请求。脱敏截图遮挡业务内容，字段比对在遮挡前完成。'
 const limits = [
   '执行范围为 ' + scope + '。页面与本次查询响应交叉核对，仍需独立资料验证上游业务事实。',
   '前端文件名仅用于区分批次，不能证明部署与需求版本对应。',
@@ -327,7 +332,7 @@ const published = publishToReports(dir, {
   runs
 }, ROOT)
 
-checkpoint(first.data.project, first.data.task)
+if (!isChaosMode) checkpoint(first.data.project, first.data.task)
 logReport('ok')
 console.log(basename(dir), t, q ?? 'single', 'consistent', r.stable, 'issues', issues.length, 'bugs', bugsCount)
 if (published) console.log('reports', published.history, 'latest', published.latest)

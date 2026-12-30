@@ -153,7 +153,7 @@ export function publishToReports(sourceDir, meta, base = ROOT) {
   const { date, time } = shanghaiParts(meta.generated_at)
   const shortId = basename(sourceDir).split('-').at(-1) || sha8(Buffer.from(sourceDir)).slice(0, 6)
   const isProjectSummary = meta.kind === 'project_report'
-  const modeTag = isProjectSummary ? 'project-summary' : (meta.mode === 'single_api' ? 'api-single' : meta.mode === 'single_walkthrough' ? 'single' : 'dual')
+  const modeTag = isProjectSummary ? 'project-summary' : (meta.mode === 'single_chaos' ? 'chaos' : meta.mode === 'single_api' ? 'api-single' : meta.mode === 'single_walkthrough' ? 'single' : 'dual')
   const folderName = isProjectSummary
     ? `${time}-project-summary-${shortId}`
     : `${time}-${safeSlug(meta.task)}-${modeTag}-${shortId}`
@@ -290,8 +290,8 @@ export function publishToReports(sourceDir, meta, base = ROOT) {
   }
   writeFileSync(join(targetDir, 'meta.json'), JSON.stringify(recordMeta, null, 2) + '\n')
 
-  // 刷新 reports/<project>/latest/<task>/ 固定入口（完整自包含副本，Windows 零权限问题）
-  const latestSub = isProjectSummary ? 'project-summary' : meta.task
+  // 刷新 reports/<project>/latest/<task>/ 固定入口；受控暴力探索独立归入 <task>-chaos 绝不覆盖正常功能报告
+  const latestSub = isProjectSummary ? 'project-summary' : (modeTag === 'chaos' ? `${meta.task}-chaos` : meta.task)
   const latestDir = join(base, 'reports', meta.project, 'latest', latestSub)
   copyDirClean(targetDir, latestDir)
 
@@ -352,11 +352,11 @@ export function rebuildReportsIndex(base = ROOT) {
 
   const latestByKey = new Map()
   for (const x of items) {
-    const key = `${x.project}/${x.task}`
+    const key = `${x.project}/${x.mode === 'chaos' ? x.task + '-chaos' : x.task}`
     if (!latestByKey.has(key)) latestByKey.set(key, x)
   }
 
-  const modeLabel = m => m === 'project-summary' ? '项目总报告' : m === 'api-single' ? '单轮接口验收' : m === 'single' ? '单轮走查' : '双轮回归'
+  const modeLabel = m => m === 'project-summary' ? '项目总报告' : m === 'chaos' ? '受控暴力探索' : m === 'api-single' ? '单轮接口验收' : m === 'single' ? '单轮走查' : '双轮回归'
   const entryFile = x => x.kind === 'project_report' ? '项目总报告.html' : '报告.html'
   const defectLink = x => x.kind === 'project_report' ? `[总览MD](${x.relDir}/项目总报告.md)` : `[缺陷清单](${x.relDir}/缺陷清单.md)`
   const statStr = x => x.kind === 'project_report'
@@ -375,7 +375,8 @@ export function rebuildReportsIndex(base = ROOT) {
   if (latestByKey.size) {
     lines.push('| 项目 | 模块 / 范围 | 模式 | 最近日期 | 核心结果 | 最新直达 |', '|---|---|---|---|---|---|')
     for (const x of latestByKey.values()) {
-      const latestRel = `${x.project}/latest/${x.task}/${entryFile(x)}`
+      const latestSub = x.kind === 'project_report' ? 'project-summary' : (x.mode === 'chaos' ? `${x.task}-chaos` : x.task)
+      const latestRel = `${x.project}/latest/${latestSub}/${entryFile(x)}`
       lines.push(`| ${x.project_name} (\`${x.project}\`) | \`${x.task}\` | ${modeLabel(x.mode)} | ${x.date} ${x.time?.slice(0, 2)}:${x.time?.slice(2)} | ${statStr(x)} | [打开最新报告](${latestRel}) |`)
     }
     lines.push('')

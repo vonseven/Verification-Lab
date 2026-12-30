@@ -222,7 +222,7 @@ test('模块 D：平时 .local/logs/ 不创建；全命令入账含 framework/er
 
   // CLI lab logs 读取正常且统计 internalBugs === 1
   const logOut = JSON.parse(cli('logs', '--json'))
-  assert.equal(logOut.framework, '1.5.0')
+  assert.equal(logOut.framework, '1.6.0')
   assert.equal(logOut.internalBugs, 1)
   assert.ok(logOut.operations.init.ok >= 1)
   assert.ok(logOut.operations.index.ok >= 1)

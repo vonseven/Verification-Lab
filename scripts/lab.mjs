@@ -21,6 +21,8 @@ const help = [
   'npm run lab -- walkthrough-finish <批次号> <complete|interrupted> [--json]',
   'npm run lab -- api-run <项目标识> <任务标识> <接口规格JSON> [--build <构建号>] [--json]',
   'npm run lab -- boundaries [text|number|date|pagination] [--ui] [--json]',
+  'npm run lab -- chaos-personas [--json]',
+  'npm run lab -- chaos-check <项目标识> <任务标识> [--json]',
   'npm run lab -- project-report <项目标识> [--json]',
   'npm run lab -- index [--json]',
   'npm run lab -- diff-reports <旧报告目录> <新报告目录> [--out <相对输出路径>] [--json]',
@@ -63,7 +65,7 @@ const [command, project, task] = args
 const loggedOps = new Set([
   'init', 'intake', 'check', 'preflight', 'plan', 'handoff',
   'walkthrough-start', 'walkthrough-record', 'walkthrough-finish',
-  'api-run', 'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
+  'api-run', 'chaos-check', 'project-report', 'ingest', 'index', 'diff-reports', 'feedback', 'logs'
 ])
 const toPhaseOp = cmd => cmd.replace(/-/g, '_')
 
@@ -84,7 +86,7 @@ async function main(){
     markMaster()
     return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
-  if(maintenance()&&!['example','list','logs','boundaries'].includes(command))throw Error('maintenance')
+  if(maintenance()&&!['example','list','logs','boundaries','chaos-personas'].includes(command))throw Error('maintenance')
   const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
   const { activity, classifyError, logFrameworkError, readLogs, phases, errorKinds }=await import('../src/activity.mjs')
   const { prepare }=await import('../src/admission.mjs')
@@ -170,6 +172,26 @@ async function main(){
         }
         console.log(lines.join('\n'))
       }
+    } else if (command === 'chaos-personas' && args.length === 1) {
+      const { PERSONA_CATALOG, CHAOS_DEFAULTS, DEFAULT_DANGEROUS_WORDS } = await import('../src/chaos.mjs')
+      const out = { guardMode: CHAOS_DEFAULTS.guardMode, defaults: CHAOS_DEFAULTS, personas: Object.values(PERSONA_CATALOG), defaultDangerousWordsCount: DEFAULT_DANGEROUS_WORDS.length }
+      if (json) console.log(JSON.stringify(out))
+      else {
+        console.log([
+          '# 受控人格暴力探索目录（V1.6 · 锁定严格只读模式）',
+          `默认熔断：${CHAOS_DEFAULTS.maxSteps} 步 / ${CHAOS_DEFAULTS.maxSeconds} 秒 / ${CHAOS_DEFAULTS.maxFatal} 致命硬伤 ｜ 最小回放窗口：最近 ${CHAOS_DEFAULTS.replayWindow} 步 ｜ 默认危险词屏蔽：${DEFAULT_DANGEROUS_WORDS.length} 项`,
+          '', ...Object.values(PERSONA_CATALOG).map(p => `- **${p.id}**（${p.name}）：${p.summary}`)
+        ].join('\n'))
+      }
+    } else if (command === 'chaos-check' && args.length === 3) {
+      const { checkChaosPreflight } = await import('../src/chaos.mjs')
+      const s = checkChaosPreflight(project, task)
+      console.log(json ? JSON.stringify(s) : [
+        `受控暴力探索只读预检通过：${s.project} / ${s.task} (${s.target})`,
+        `模式：${s.guardMode} ｜ 允许路径前缀：${s.allowedPathPrefix} ｜ 生效危险词黑名单：${s.dangerousWordsCount} 项`,
+        `熔断上限：${s.limits.maxSteps} 步 / ${s.limits.maxSeconds} 秒 / ${s.limits.maxFatal} 致命硬伤 ｜ 自动最小回放：最近 ${s.limits.replayWindow} 步`,
+        s.note
+      ].join('\n'))
     } else if (command === 'project-report' && args.length === 2) {
       const { projectReport } = await import('../src/walkthrough.mjs')
       const s = projectReport(args[1])
