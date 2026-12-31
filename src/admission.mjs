@@ -73,7 +73,7 @@ export function prepare(projectId, taskId, { root = ROOT, preflight = false } = 
     project: project.project, task: task.task_id, baseline: task.baseline,
     ...(project.browser && task.targets.some(t => t !== 'api') ? { browser: project.browser } : {}),
     targets: task.targets, scope: task.scope, actions: task.allowed_actions,
-    ...(binding?.write_authorized === true ? { write_authorized: true } : {}),
+    ...(binding ? { write_authorized: binding.write_authorized === true } : {}),
     rules: task.rules.length, candidate_reads: policy.count,
     execution_enabled: false
   }

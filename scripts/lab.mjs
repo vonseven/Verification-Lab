@@ -94,7 +94,7 @@ async function main(){
     return console.log(json?JSON.stringify(await status([])):'本机母版已登记，可直接复制整个文件夹。')
   }
   if(maintenance()&&!['example','list','logs','boundaries','chaos-personas','pairwise'].includes(command))throw Error('maintenance')
-  const { InputError, listProjects, requireInput, isId }=await import('../src/config.mjs')
+  const { InputError, listProjects, listPendingProjects, requireInput, isId }=await import('../src/config.mjs')
   const { activity, classifyError, logFrameworkError, readLogs, phases, errorKinds }=await import('../src/activity.mjs')
   const { prepare }=await import('../src/admission.mjs')
   const { checkpoint }=await import('../src/handoff.mjs')
@@ -106,14 +106,21 @@ async function main(){
       console.log(json?JSON.stringify(result):'已保存进度。'+result.next+' 未授权执行。')
     } else if (command === 'list' && args.length === 1) {
       const projects = listProjects()
-      console.log(json ? JSON.stringify({ projects }) : projects.join('\n')||'暂无已配置项目。用 init 建立需求入口，或用 example 查看离线示例。')
+      const pending_setup = listPendingProjects()
+      if (json) console.log(JSON.stringify({ projects, ...(pending_setup.length ? { pending_setup } : {}) }))
+      else {
+        const lines = projects.length ? [...projects] : ['暂无已完成 project.yaml 配置的项目。']
+        if (pending_setup.length) lines.push('待补齐 project.yaml 的新建入口：' + pending_setup.join('、'))
+        if (!projects.length && !pending_setup.length) lines[0] = '暂无已配置项目。用 init 建立需求入口，或用 example 查看离线示例。'
+        console.log(lines.join('\n'))
+      }
     } else if(command==='note' && args.length===5){
       activity(project,task,{type:'note',operation:args[3],reason:args[4]})
       console.log(json?JSON.stringify({status:'recorded',execution_enabled:false}):'已记录本机事件，未执行测试。')
     } else if (command === 'init' && args.length === 3) {
       const {init}=await import('../src/start.mjs')
       const s=init(project,task)
-      console.log(json ? JSON.stringify(s) : '需求入口已创建 '+s.path+'。请填写脱敏需求正文，再由 AI 整理验收任务。')
+      console.log(json ? JSON.stringify(s) : '需求入口已创建 '+s.path+'。请填写需求正文并补建 project.yaml（补齐前在 list 中归入待补配置入口）。')
     } else if (command === 'ingest' && args.length === 4) {
       const { ingestSource } = await import('../src/workspace-files.mjs')
       const s = ingestSource(project, task, args[3], { note: flags.note || '' })
@@ -121,7 +128,8 @@ async function main(){
         '资料入库完成（' + s.status + '）：' + s.target,
         s.backup ? '旧版已自动留档：' + s.backup : '首次录入，无需旧版备份。',
         s.changelog ? '变更台账：' + s.changelog : '',
-        s.source_digest ? '最新 source_digest：' + s.source_digest : ''
+        s.source_digest ? '最新 source_digest：' + s.source_digest : '',
+        s.intake_warning ? '提示（原件已入库但当前校验未通过）：' + s.intake_warning : ''
       ].filter(Boolean).join('\n'))
     } else if (command === 'example' && args.length === 1) {
       const {example}=await import('../src/start.mjs')
@@ -174,6 +182,7 @@ async function main(){
         console.log([
           `${s.dryRun ? '[预览未落盘] ' : ''}计划骨架${s.status === 'merged' ? '增量合并' : '首次生成'}完成：${s.path}`,
           `共 ${s.rules} 条规则、${s.cases} 条用例（本次新增 trace ${s.addedTraces.length} 条、新增用例 ${s.addedCases.length} 条）`,
+          s.unalignedTraces?.length ? `未对齐既有规则行号（已保留旧基线快照）：${s.unalignedTraces.map(u => `${u.rule}(L[${u.currentLines.join(',')}])`).join('、')}` : '',
           s.obsoleteRules.length ? `已废止旧规则（暂留待核实）：${s.obsoleteRules.join('、')}` : '',
           s.obsoleteExamples.length ? `已失效旧 Feature 实例：${s.obsoleteExamples.map(x => `${x.caseId}(${x.example})`).join('、')}` : '',
           ...(s.todo.length ? ['', '待 AI 补充清单：', ...s.todo.map(t => '- ' + t)] : []),
@@ -325,7 +334,7 @@ async function main(){
     } else if (command === 'index' && args.length === 1) {
       const { rebuildReportsIndex } = await import('../src/workspace-files.mjs')
       const s = rebuildReportsIndex()
-      console.log(json ? JSON.stringify(s) : '已重建报告总索引 ' + s.index + '（共 ' + s.total + ' 份报告，' + s.projects + ' 个项目，' + s.days + ' 个测试日）。')
+      console.log(json ? JSON.stringify(s) : '已核对报告总索引 ' + s.index + '（' + (s.changed ? '已更新' : '内容无变化') + '；共 ' + s.total + ' 份报告、' + (s.diffs || 0) + ' 份对比文档，涵盖 ' + s.projects + ' 个项目、' + s.days + ' 个测试日）。')
     } else if (command === 'diff-reports' && args.length === 3) {
       const { diffReports } = await import('../src/workspace-files.mjs')
       const s = diffReports(args[1], args[2], { outPath: flags.out || null })

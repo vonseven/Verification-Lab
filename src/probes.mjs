@@ -180,27 +180,67 @@ export const UI_HEALTH_SCRIPT = `(() => {
   }
 })()`
 
-// 纯函数评估页面快照 + 运行期错误哨兵，严格分级：致命硬伤触发 fail，普通 warning 不造噪音
+// 纯函数评估页面快照 + 运行期错误哨兵，严格分级：致命硬伤触发 fail，普通 warning 不造噪音；按原子类型和异常名称产出稳定 signature
 export function evaluateUiHealth(snapshot, { pageErrors = [], consoleErrors = [], serverErrors = [], warnings = [], overflowTolerancePx = 2 } = {}) {
   const snap = snapshot || {}
   const fatal = []
+  const issues = []
   const minor = [...warnings]
 
-  if (snap.blankScreen) fatal.push('页面出现白屏或主内容区为空')
+  if (snap.blankScreen) {
+    const label = '页面出现白屏或主内容区为空'
+    fatal.push(label)
+    issues.push({ type: 'blank_screen', signature: 'blank_screen', label, count: 1 })
+  }
   if ((snap.horizontalOverflowPx ?? 0) > overflowTolerancePx) {
-    fatal.push(`页面发生横向布局溢出（超出视口 ${snap.horizontalOverflowPx}px）`)
+    const label = `页面发生横向布局溢出（超出视口 ${snap.horizontalOverflowPx}px）`
+    fatal.push(label)
+    issues.push({ type: 'horizontal_overflow', signature: 'horizontal_overflow', label, count: 1, overflowPx: snap.horizontalOverflowPx })
   }
   if (Array.isArray(snap.clippedControls) && snap.clippedControls.length) {
-    fatal.push(`发现 ${snap.clippedControls.length} 个交互控件超出右边界被裁切：${snap.clippedControls.join('、')}`)
+    const sorted = [...snap.clippedControls].sort()
+    const label = `发现 ${snap.clippedControls.length} 个交互控件超出右边界被裁切：${snap.clippedControls.join('、')}`
+    fatal.push(label)
+    issues.push({ type: 'clipped_controls', signature: 'clip:' + sorted.join(','), label, count: snap.clippedControls.length })
   }
   if (Array.isArray(pageErrors) && pageErrors.length) {
-    fatal.push(`捕获 ${pageErrors.length} 条未处理 JS 运行时异常（pageerror）`)
+    const byName = new Map()
+    for (const e of pageErrors) {
+      const name = String(e?.name || 'Error').trim() || 'Error'
+      byName.set(name, (byName.get(name) || 0) + 1)
+    }
+    const names = [...byName.keys()]
+    fatal.push(`捕获 ${pageErrors.length} 条未处理 JS 运行时异常（pageerror：${names.join('、')}）`)
+    for (const [name, cnt] of byName.entries()) {
+      issues.push({
+        type: 'pageerror',
+        signature: 'pageerror:' + name,
+        errorName: name,
+        label: `未处理 JS 运行时异常 ${name}（单步捕获 ${cnt} 次）`,
+        count: cnt
+      })
+    }
   }
   if (Array.isArray(serverErrors) && serverErrors.length) {
-    fatal.push(`发现 ${serverErrors.length} 个服务端 5xx 错误响应`)
+    const byEp = new Map()
+    for (const s of serverErrors) {
+      const key = `${s?.status ?? 500}:${s?.path || 'unknown'}`
+      byEp.set(key, (byEp.get(key) || 0) + 1)
+    }
+    fatal.push(`发现 ${serverErrors.length} 个服务端 5xx 错误响应（${[...byEp.keys()].join('、')}）`)
+    for (const [key, cnt] of byEp.entries()) {
+      issues.push({
+        type: 'server_5xx',
+        signature: 'server5xx:' + key,
+        label: `服务端 ${key} 错误响应（单步捕获 ${cnt} 次）`,
+        count: cnt
+      })
+    }
   }
   if (Array.isArray(consoleErrors) && consoleErrors.length) {
-    fatal.push(`控制台捕获 ${consoleErrors.length} 条 error 级错误`)
+    const label = `控制台捕获 ${consoleErrors.length} 条 error 级错误`
+    fatal.push(label)
+    issues.push({ type: 'console_error', signature: 'console_error', label, count: consoleErrors.length })
   }
   if ((snap.activeLoadings ?? 0) > 0) {
     minor.push(`当前页面仍有 ${snap.activeLoadings} 处可见 loading 遮罩，请确认是否滞留卡死`)
@@ -209,6 +249,7 @@ export function evaluateUiHealth(snapshot, { pageErrors = [], consoleErrors = []
   return {
     ok: fatal.length === 0,
     fatal,
+    issues,
     minor,
     metrics: {
       blankScreen: !!snap.blankScreen,

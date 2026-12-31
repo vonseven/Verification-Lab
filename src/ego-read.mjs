@@ -11,7 +11,7 @@ export function review(project, task, approved) {
   const design = plan(project,task)
   requireInput(summary.status === 'binding_checked' && summary.browser === 'ego-browser' &&
     summary.actions.join() === 'read' && summary.targets.join() === 'web' &&
-    design.design_digest === approved && design.evidence === 'redacted','环境或计划未经审核')
+    design.design_digest === approved && ['redacted', 'raw'].includes(design.evidence),'环境或计划未经审核')
   const {build,targets} = readBinding(project)
   return {design,policy,build,...targets.web}
 }

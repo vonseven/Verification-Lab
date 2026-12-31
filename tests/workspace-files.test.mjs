@@ -158,7 +158,7 @@ test('模块 C：diffReports 精准识别昨日已关闭 Bug、今日新增问�
   recordWalkthrough(r1.run, { id: 'L-01', ok: true, actual: '符合' }, base)
   recordWalkthrough(r1.run, {
     id: 'L-02', ok: false, actual: '合并展示',
-    detail: { verdict: 'bug', kind: '展示', page: '列表页', reason: '未逐册展示', repro: { steps: ['查 A'] } }
+    detail: { verdict: 'bug', kind: '展示', page: '列表页', reason: '未逐册展示', noScreenshotReason: '单测合成场景无浏览器截图', repro: { steps: ['查 A'] } }
   }, base)
   recordWalkthrough(r1.run, {
     id: 'L-03', ok: false, actual: '文案为在馆',
@@ -174,7 +174,7 @@ test('模块 C：diffReports 精准识别昨日已关闭 Bug、今日新增问�
   recordWalkthrough(r2.run, { id: 'L-02', ok: true, actual: '已拆分为两行' }, base)
   recordWalkthrough(r2.run, {
     id: 'L-03', ok: false, actual: '文案仍错误',
-    detail: { verdict: 'bug', kind: '文案', page: '列表页', reason: '产品已确认须为可借', repro: { steps: ['查 A 看状态'] } }
+    detail: { verdict: 'bug', kind: '文案', page: '列表页', reason: '产品已确认须为可借', noScreenshotReason: '单测合成场景无浏览器截图', repro: { steps: ['查 A 看状态'] } }
   }, base)
   recordWalkthrough(r2.run, {
     id: 'L-04', ok: false, actual: '旧列表未清空',
@@ -185,7 +185,7 @@ test('模块 C：diffReports 精准识别昨日已关闭 Bug、今日新增问�
   const dir2 = /reports\s+(reports\/\S+)/.exec(out2)[1]
 
   const diff = diffReports(dir1, dir2, { outPath: 'reports/library/diff-latest.md', base })
-  assert.deepEqual(diff.summary, { fixed: 1, added: 1, persistent: 1, bugsDelta: 0, passDelta: 1, perfDegraded: 0 })
+  assert.deepEqual(diff.summary, { fixed: 1, added: 1, persistent: 1, bugsDelta: 0, passDelta: 1, envBlockedDelta: 0, perfDegraded: 0 })
   assert.equal(diff.fixed[0].case, 'L-02')
   assert.equal(diff.added[0].case, 'L-04')
   assert.equal(diff.persistent[0].case, 'L-03')
@@ -222,7 +222,7 @@ test('模块 D：平时 .local/logs/ 不创建；全命令入账含 framework/er
 
   // CLI lab logs 读取正常且统计 internalBugs === 1
   const logOut = JSON.parse(cli('logs', '--json'))
-  assert.equal(logOut.framework, '1.7.0')
+  assert.equal(logOut.framework, '1.8.0')
   assert.equal(logOut.internalBugs, 1)
   assert.ok(logOut.operations.init.ok >= 1)
   assert.ok(logOut.operations.index.ok >= 1)

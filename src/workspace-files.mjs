@@ -132,7 +132,10 @@ export function ingestSource(project, task, sourcePath, { note = '', base = ROOT
   writeFileSync(logFile, readFileSync(logFile, 'utf8') + row)
 
   let intakeSummary = null
-  try { intakeSummary = intake(project, task, base).summary } catch {}
+  let intakeWarning = null
+  try { intakeSummary = intake(project, task, base).summary } catch (err) {
+    intakeWarning = err?.message || String(err)
+  }
   return {
     status: existed ? 'updated' : 'created',
     project, task_id: task,
@@ -142,6 +145,7 @@ export function ingestSource(project, task, sourcePath, { note = '', base = ROOT
     old_digest: oldHash,
     new_digest: newHash,
     ...(intakeSummary ? { source_digest: intakeSummary.source_digest, task_digest: intakeSummary.task_digest } : {}),
+    ...(intakeWarning ? { intake_warning: intakeWarning } : {}),
     execution_enabled: false
   }
 }
@@ -268,10 +272,12 @@ export function publishToReports(sourceDir, meta, base = ROOT) {
     baseline: meta.baseline || null,
     build: meta.build || null,
     totals: meta.totals || {},
+    envBlocked: meta.totals?.envBlocked ?? (Array.isArray(meta.envBlocks) ? meta.envBlocks.length : 0),
     confirmedBugs: meta.confirmedBugs ?? (Array.isArray(meta.issues) ? meta.issues.filter(x => x.verdict === 'bug').length : 0),
     diffCount: Array.isArray(meta.issues) ? meta.issues.filter(x => x.verdict !== 'bug').length : (meta.diffCount ?? 0),
     issues: Array.isArray(meta.issues) ? meta.issues.map(x => ({
-      id: x.id, case: x.case, rule: x.rule, verdict: x.verdict, category: x.category,
+      id: x.id, case: x.case, rule: x.rule, ...(x.signature ? { signature: x.signature } : {}),
+      verdict: x.verdict, category: x.category,
       severity: x.severity, page: x.page, title: x.title
     })) : [],
     perfSummary: Array.isArray(meta.cases) ? meta.cases
@@ -311,12 +317,19 @@ export function rebuildReportsIndex(base = ROOT) {
   mkdirSync(reportsRoot, { recursive: true })
 
   const items = []
+  const diffDocs = []
   const projectDirs = existsSync(reportsRoot)
     ? readdirSync(reportsRoot, { withFileTypes: true }).filter(e => !e.isSymbolicLink() && e.isDirectory() && isId(e.name))
     : []
 
   for (const pDir of projectDirs) {
-    const histRoot = join(reportsRoot, pDir.name, 'history')
+    const pRoot = join(reportsRoot, pDir.name)
+    for (const f of readdirSync(pRoot, { withFileTypes: true })) {
+      if (!f.isSymbolicLink() && f.isFile() && f.name.endsWith('.md')) {
+        diffDocs.push({ project: pDir.name, name: f.name, relPath: `${pDir.name}/${f.name}` })
+      }
+    }
+    const histRoot = join(pRoot, 'history')
     if (!existsSync(histRoot)) continue
     for (const dayDir of readdirSync(histRoot, { withFileTypes: true })) {
       if (dayDir.isSymbolicLink() || !dayDir.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(dayDir.name)) continue
@@ -335,6 +348,7 @@ export function rebuildReportsIndex(base = ROOT) {
   }
 
   items.sort((a, b) => String(b.generated_at || '').localeCompare(String(a.generated_at || '')))
+  diffDocs.sort((a, b) => a.relPath.localeCompare(b.relPath))
 
   // 统计仅存在于 runs/review-* 尚未归入 reports/ 的老报告数（仅提示，不修改旧 runs）
   const indexedSources = new Set(items.map(x => x.source_dir))
@@ -359,13 +373,19 @@ export function rebuildReportsIndex(base = ROOT) {
   const modeLabel = m => m === 'project-summary' ? '项目总报告' : m === 'chaos' ? '受控暴力探索' : m === 'api-single' ? '单轮接口验收' : m === 'single' ? '单轮走查' : '双轮回归'
   const entryFile = x => x.kind === 'project_report' ? '项目总报告.html' : '报告.html'
   const defectLink = x => x.kind === 'project_report' ? `[总览MD](${x.relDir}/项目总报告.md)` : `[缺陷清单](${x.relDir}/缺陷清单.md)`
-  const statStr = x => x.kind === 'project_report'
-    ? `${x.totals?.modules ?? 0} 模块 ｜ 通过 ${x.totals?.pass ?? 0} ｜ Bug ${x.confirmedBugs ?? 0} ｜ 差异 ${x.diffCount ?? 0}`
-    : `执行 ${x.totals?.executed ?? 0}/${x.totals?.total ?? 0} ｜ 通过 ${x.totals?.pass ?? 0} ｜ Bug ${x.confirmedBugs ?? 0} ｜ 差异 ${x.diffCount ?? 0}`
+  const envBlockedOf = x => x.totals?.envBlocked ?? x.envBlocked ?? 0
+  const statStr = x => {
+    const eb = envBlockedOf(x)
+    const ebPart = eb > 0 ? ` ｜ 环境阻塞 ${eb}` : ''
+    return x.kind === 'project_report'
+      ? `${x.totals?.modules ?? 0} 模块 ｜ 通过 ${x.totals?.pass ?? 0} ｜ Bug ${x.confirmedBugs ?? 0} ｜ 差异 ${x.diffCount ?? 0}${ebPart}`
+      : `执行 ${x.totals?.executed ?? 0}/${x.totals?.total ?? 0} ｜ 通过 ${x.totals?.pass ?? 0} ｜ Bug ${x.confirmedBugs ?? 0} ｜ 差异 ${x.diffCount ?? 0}${ebPart}`
+  }
 
+  const withShotsCount = items.filter(x => Array.isArray(x.assets) && x.assets.length > 0).length
   const lines = [
     '# 测试报告总索引（长周期交付目录）', '',
-    `共归档 **${items.length} 份**便携自包含报告（涵盖 **${new Set(items.map(x => x.project)).size} 个项目**、**${new Set(items.map(x => x.date)).size} 个测试日**）。所有报告均自带 \`./assets/\` 脱敏截图，整目录压缩发送研发不会裂图。`, ''
+    `共归档 **${items.length} 份**便携自包含报告（涵盖 **${new Set(items.map(x => x.project)).size} 个项目**、**${new Set(items.map(x => x.date)).size} 个测试日**，其中 **${withShotsCount} 份**附带 \`./assets/\` 页面截图${diffDocs.length ? `，另有 **${diffDocs.length} 份**对比文档` : ''}）。单份报告整目录压缩分享不会断链。`, ''
   ]
   if (legacyUnindexed > 0) {
     lines.push(`> 提示：\`runs/\` 下另有 ${legacyUnindexed} 份早期未归档历史报告，仍可原位查看，不受本次索引影响。`, '')
@@ -396,14 +416,26 @@ export function rebuildReportsIndex(base = ROOT) {
     lines.push('暂无历史记录。', '')
   }
 
+  if (diffDocs.length) {
+    lines.push('## 三、跨日与跨批对比文档', '', '| 项目 | 对比报告 |', '|---|---|')
+    for (const d of diffDocs) lines.push(`| \`${d.project}\` | [${d.name}](${d.relPath}) |`)
+    lines.push('')
+  }
+
   const indexFile = join(reportsRoot, 'INDEX.md')
-  writeFileSync(indexFile, lines.join('\n'))
+  const nextContent = lines.join('\n')
+  const prevContent = existsSync(indexFile) ? readFileSync(indexFile, 'utf8') : null
+  const changed = prevContent !== nextContent
+  if (changed) writeFileSync(indexFile, nextContent)
   return {
     index: toPosix(relative(base, indexFile)),
     total: items.length,
+    diffs: diffDocs.length,
+    withShots: withShotsCount,
     projects: new Set(items.map(x => x.project)).size,
     days: new Set(items.map(x => x.date)).size,
-    legacyUnindexed
+    legacyUnindexed,
+    changed
   }
 }
 
@@ -431,26 +463,32 @@ function loadReportSnapshot(dirPath, base) {
   const perfSummary = meta?.perfSummary || cases
     .filter(c => c.metrics && ['loadMs', 'domReadyMs', 'firstPaintMs', 'ms'].some(k => typeof c.metrics[k] === 'number'))
     .map(c => ({ case: c.id, title: c.title, page: c.detail?.page || c.page || c.title, loadMs: c.metrics.loadMs ?? c.metrics.ms ?? null }))
+  const envBlocked = totals.envBlocked ?? meta?.envBlocked ?? (Array.isArray(result?.envBlocks) ? result.envBlocks.length : 0)
   return {
     dir: toPosix(relative(base, full)),
     label: meta ? `${meta.date} ${meta.time} (${meta.build || meta.mode})` : basename(full),
+    mode: result?.mode || meta?.mode || null,
     project: meta?.project || result?.project || '—',
     task: meta?.task || '—',
     build: result?.build || meta?.build || '—',
-    totals,
+    totals: { ...totals, envBlocked },
     issues,
     cases,
     perfSummary
   }
 }
 
-// 4. 长周期跨日回归对比（识别昨日已关闭 Bug、今日新增问题、持续未解决与通过率变化）
+// 4. 长周期跨日回归对比（识别昨日已关闭 Bug、今日新增问题、持续未解决与通过率变化；探索问题按稳定 signature 匹配防错并）
 export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}) {
   workOnly(base)
   const prev = loadReportSnapshot(oldDir, base)
   const curr = loadReportSnapshot(newDir, base)
 
-  const issueKey = x => `${x.case || x.id}::${x.rule || ''}`
+  const issueKey = x => {
+    if (x.signature) return `sig::${x.signature}`
+    if (x.rule === 'CHAOS-GUARD') return `chaos::${x.title || x.case || x.id}`
+    return `${x.case || x.id}::${x.rule || ''}`
+  }
   const prevIssues = new Map(prev.issues.map(x => [issueKey(x), x]))
   const currIssues = new Map(curr.issues.map(x => [issueKey(x), x]))
   const currCaseState = new Map(curr.cases.map(c => [c.id, c.state]))
@@ -466,7 +504,8 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
     } else {
       const newIss = currIssues.get(k)
       persistent.push({
-        case: newIss.case, rule: newIss.rule, title: newIss.title, page: newIss.page,
+        case: newIss.case, rule: newIss.rule, ...(newIss.signature ? { signature: newIss.signature } : {}),
+        title: newIss.title, page: newIss.page,
         prevCategory: oldIss.category, currCategory: newIss.category,
         changed: oldIss.category !== newIss.category
       })
@@ -484,6 +523,8 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
   const currBugs = curr.issues.filter(x => x.verdict === 'bug').length
   const prevDiffs = prev.issues.length - prevBugs
   const currDiffs = curr.issues.length - currBugs
+  const prevEnvBlocked = prev.totals.envBlocked ?? 0
+  const currEnvBlocked = curr.totals.envBlocked ?? 0
 
   const lines = [
     '# 跨日回归对比报告', '',
@@ -493,7 +534,8 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
     '| 指标 | 旧报告 | 新报告 | 变化 |', '|---|---:|---:|---:|',
     `| 已执行用例 | ${prev.totals.executed ?? 0} | ${curr.totals.executed ?? 0} | ${delta(prev.totals.executed, curr.totals.executed)} |`,
     `| 通过用例 | ${prev.totals.pass ?? 0} | ${curr.totals.pass ?? 0} | ${delta(prev.totals.pass, curr.totals.pass)} |`,
-    `| 阻塞用例 | ${prev.totals.blocked ?? 0} | ${curr.totals.blocked ?? 0} | ${delta(prev.totals.blocked, curr.totals.blocked)} |`,
+    `| 计划阻塞用例 | ${prev.totals.blocked ?? 0} | ${curr.totals.blocked ?? 0} | ${delta(prev.totals.blocked, curr.totals.blocked)} |`,
+    `| 环境阻塞（非业务） | ${prevEnvBlocked} | ${currEnvBlocked} | ${delta(prevEnvBlocked, currEnvBlocked)} |`,
     `| 已确认 Bug | ${prevBugs} | ${currBugs} | ${delta(prevBugs, currBugs)} |`,
     `| 差异待确认/观察 | ${prevDiffs} | ${currDiffs} | ${delta(prevDiffs, currDiffs)} |`, '',
     `## 二、已修复 / 已关闭问题（${fixed.length} 项）`, ''
@@ -559,6 +601,7 @@ export function diffReports(oldDir, newDir, { outPath = null, base = ROOT } = {}
       persistent: persistent.length,
       bugsDelta: currBugs - prevBugs,
       passDelta: (curr.totals.pass ?? 0) - (prev.totals.pass ?? 0),
+      envBlockedDelta: currEnvBlocked - prevEnvBlocked,
       perfDegraded: perfDiff.filter(x => x.degraded).length
     },
     fixed,

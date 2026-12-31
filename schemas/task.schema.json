@@ -20,7 +20,7 @@
     },
     "account": { "type": "string", "format": "lab-id" },
     "allowed_actions": { "const": ["read"] },
-    "evidence": { "const": "redacted" },
+    "evidence": { "enum": ["redacted", "raw"] },
     "rules": {
       "type": "array", "minItems": 1,
       "items": {

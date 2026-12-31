@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { ROOT, isId, requireInput } from './config.mjs'
 import { prepare } from './admission.mjs'
 import { batch } from './evidence.mjs'
@@ -79,8 +80,11 @@ export function isWithinFence(urlStr, allowedOrigin, allowedPathPrefix = '/') {
   try {
     const u = new URL(urlStr)
     if (u.origin.toLowerCase() !== String(allowedOrigin).toLowerCase()) return false
-    const prefix = String(allowedPathPrefix || '/').startsWith('/') ? String(allowedPathPrefix || '/') : '/' + allowedPathPrefix
-    return u.pathname.startsWith(prefix)
+    const raw = String(allowedPathPrefix || '/').trim()
+    const prefixed = raw.startsWith('/') ? raw : '/' + raw
+    const clean = prefixed.replace(/\/+$/, '')
+    if (!clean) return true
+    return u.pathname === clean || u.pathname.startsWith(clean + '/')
   } catch {
     return false
   }
@@ -277,24 +281,34 @@ export async function runChaosSession({
   const winSize = Math.max(1, Math.min(CHAOS_DEFAULTS.replayWindowMax, Number(replayWindow) || CHAOS_DEFAULTS.replayWindow))
 
   const allowedOrigin = new URL(entryUrl).origin
+  const allowedOriginLower = allowedOrigin.toLowerCase()
   const rng = mulberry32(seed)
   const sentinel = attachErrorSentinel(page)
   const trace = []
   const findings = []
-  const seenSignatures = new Set()
+  const findingsBySig = new Map()
+  const shotFailures = []
+  const telemetry = {
+    actionCount: 0,
+    clickCount: 0,
+    skippedDangerousCount: 0,
+    perPersonaCounts: Object.fromEntries(personaList.map(p => [p, 0]))
+  }
   let fencePullbacks = 0
   let blockedWrites = 0
   let stopReason = 'steps_limit'
   const startedAt = Date.now()
 
-  // 若页面对象支持 route 拦截，自动挂一道严格只读网络护栏（绝不放行写方法）
+  // 若页面对象支持 route 拦截，自动挂一道严格只读网络护栏（按解析后 origin 精确核验同源，绝不放行写方法）
   if (typeof page?.route === 'function') {
     await page.route('**/*', async route => {
       const req = route.request?.()
-      const method = String(req?.method?.() || 'GET').toUpperCase()
-      const url = String(req?.url?.() || '')
+      const method = String(typeof req?.method === 'function' ? req.method() : (req?.method || 'GET')).toUpperCase()
+      const url = String(typeof req?.url === 'function' ? req.url() : (req?.url || ''))
+      let reqOrigin = ''
+      try { reqOrigin = new URL(url).origin.toLowerCase() } catch {}
       const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(method)
-      if (isWrite || !url.startsWith(allowedOrigin)) {
+      if (isWrite || reqOrigin !== allowedOriginLower) {
         blockedWrites++
         if (typeof onWriteBlocked === 'function') onWriteBlocked({ method, isWrite })
         if (typeof route.abort === 'function') return route.abort('blockedbyclient')
@@ -317,8 +331,15 @@ export async function runChaosSession({
     }
 
     const controls = await page.evaluate(CHAOS_SCAN_CONTROLS_SCRIPT)
+    if (Array.isArray(controls)) {
+      telemetry.skippedDangerousCount += controls.filter(c => isDangerousControl(c, dangerousWords)).length
+    }
     const persona = personaList[Math.floor(rng() * personaList.length)]
     const action = planChaosAction(persona, controls, rng, dangerousWords)
+    telemetry.actionCount++
+    telemetry.perPersonaCounts[persona] = (telemetry.perPersonaCounts[persona] || 0) + 1
+    if (action.op === 'click_burst') telemetry.clickCount += (action.count || 3)
+    else if (action.op === 'click') telemetry.clickCount += 1
 
     const t0 = performance.now()
     let execErr = null
@@ -340,24 +361,42 @@ export async function runChaosSession({
     trace.push({ stepNo, persona, action, desc: action.desc, ms, urlPath })
 
     const health = await inspectUiHealth(page, sentinel.getSignals())
-    if (execErr && !health.fatal.length) {
-      health.fatal.push(`执行受控动作抛出未预期异常（${execErr.name || 'Error'}）`)
+    const atomicIssues = Array.isArray(health.issues) ? [...health.issues] : []
+    if (execErr && !atomicIssues.length) {
+      const eName = String(execErr.name || 'Error')
+      const label = `执行受控动作抛出未预期异常（${eName}）`
+      health.fatal.push(label)
+      atomicIssues.push({ type: 'action_error', signature: 'action_error:' + eName, label, count: 1 })
       health.ok = false
     }
 
-    if (!health.ok) {
-      const sig = health.fatal.slice().sort().join('|')
+    if (!health.ok && atomicIssues.length) {
       sentinel.clear()
-      if (!seenSignatures.has(sig)) {
-        seenSignatures.add(sig)
+      const newAtomic = []
+      for (const iss of atomicIssues) {
+        const stableSig = `${urlPath}::${iss.signature}`
+        if (findingsBySig.has(stableSig)) {
+          findingsBySig.get(stableSig).occurrences++
+        } else {
+          newAtomic.push({ iss, stableSig })
+        }
+      }
+
+      if (newAtomic.length) {
         const windowSteps = trace.slice(-winSize)
         let shotBytes = null
+        let shotCaptureError = null
         if (typeof captureShot === 'function') {
-          try { shotBytes = await captureShot(page, findings.length + 1) } catch {}
+          try {
+            shotBytes = await captureShot(page, findings.length + 1)
+          } catch (err) {
+            shotCaptureError = err?.message || String(err)
+          }
         }
 
-        // 最小窗口自动回放定性：回到起始页单独重跑最近 winSize 步
-        let reproduced = false
+        // 最小窗口自动回放定性：回到起始页单独重跑最近 winSize 步，逐原子签名判定是否稳定复现
+        let recheckSigs = new Set()
+        let recheckFailed = false
         if (typeof page.goto === 'function') {
           try {
             sentinel.clear()
@@ -366,27 +405,39 @@ export async function runChaosSession({
               try { await executeChaosAction(page, w.action) } catch {}
             }
             const recheck = await inspectUiHealth(page, sentinel.getSignals())
-            reproduced = !recheck.ok
+            recheckFailed = !recheck.ok
+            for (const ri of (recheck.issues || [])) recheckSigs.add(ri.signature)
           } catch {
-            reproduced = false
+            recheckFailed = false
           } finally {
             sentinel.clear()
           }
         }
 
-        findings.push({
-          id: 'CHAOS-' + String(findings.length + 1).padStart(2, '0'),
-          persona: PERSONA_CATALOG[persona].name,
-          personaId: persona,
-          urlPath,
-          fatal: health.fatal,
-          summary: health.summary,
-          reproduced,
-          verdict: reproduced ? 'bug' : 'observation',
-          replaySteps: windowSteps.map(w => w.desc),
-          stepTriggered: stepNo,
-          shotBytes
-        })
+        for (const { iss, stableSig } of newAtomic) {
+          if (findings.length >= fatalCap) break
+          const shortHash = createHash('sha256').update(stableSig).digest('hex').slice(0, 6).toUpperCase()
+          const id = 'CHAOS-' + shortHash
+          const reproduced = recheckSigs.size ? recheckSigs.has(iss.signature) : recheckFailed
+          const entry = {
+            id,
+            signature: stableSig,
+            persona: PERSONA_CATALOG[persona].name,
+            personaId: persona,
+            urlPath,
+            fatal: [iss.label],
+            summary: iss.label,
+            occurrences: 1,
+            reproduced,
+            verdict: reproduced ? 'bug' : 'observation',
+            replaySteps: windowSteps.map(w => w.desc),
+            stepTriggered: stepNo,
+            shotBytes,
+            shotCaptureError
+          }
+          findings.push(entry)
+          findingsBySig.set(stableSig, entry)
+        }
 
         if (findings.length >= fatalCap) {
           stopReason = 'fatal_limit'
@@ -399,7 +450,7 @@ export async function runChaosSession({
   // 生成标准独立 chaos 批次（与主功能状态机物理隔离，但完全兼容 report.mjs --single 与 reports/ 交付区）
   const caseSpecs = findings.length
     ? findings.map(f => ({
-      id: f.id, rule: 'CHAOS-GUARD', category: 'ui_interaction',
+      id: f.id, rule: 'CHAOS-GUARD', signature: f.signature, category: 'ui_interaction',
       page: `受控暴力探索 · ${f.urlPath}`,
       title: `[${f.persona}] ${f.fatal[0]}`,
       priority: f.reproduced ? 'P1' : 'P2',
@@ -407,7 +458,7 @@ export async function runChaosSession({
       setup: `受控严格只读暴力探索（seed=${seed}，人格=${personaList.join('/')}，起始页=${new URL(entryUrl).pathname}）`,
       steps: f.replaySteps,
       expected: '任意受控瞎用操作下页面不应白屏、横向溢出、控件裁切、报未捕获 JS 异常或服务端 5xx',
-      evidence: '动作黑匣子最小回放轨迹与脱敏截图'
+      evidence: '动作黑匣子最小回放轨迹与页面截图'
     }))
     : [{
       id: 'CHAOS-00', rule: 'CHAOS-GUARD', category: 'ui_interaction',
@@ -433,34 +484,58 @@ export async function runChaosSession({
   const b = batch(synthDesign, build, base)
   b.data.context = {
     mode: 'chaos', guardMode: CHAOS_DEFAULTS.guardMode, seed, personas: personaList,
-    stepsExecuted: trace.length, stopReason, fencePullbacks, blockedWrites, replayWindow: winSize
+    stepsExecuted: trace.length, stopReason, fencePullbacks, blockedWrites, replayWindow: winSize,
+    telemetry,
+    shotFailures
   }
   b.data.network = { probe: true, reads: [], blocked: [] }
 
   if (!findings.length) {
     b.record('CHAOS-00', true, `执行 ${trace.length} 步受控瞎用（人格：${personaList.join('、')}），未发现白屏/溢出/JS崩溃/5xx 硬伤（围栏拉回 ${fencePullbacks} 次，拦截写请求 ${blockedWrites} 次）`, { steps: trace.length, fencePullbacks, blockedWrites }, [])
   } else {
-    for (const f of findings) {
+    const usedLabels = new Set()
+    for (const [idx, f] of findings.entries()) {
       const shots = []
+      let noScreenshotReason = null
       if (f.shotBytes) {
-        try { shots.push(b.addShot(`${f.id.toLowerCase()}-${f.personaId}`, f.shotBytes)) } catch {}
+        const cleanPersona = String(f.personaId || 'chaos').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'chaos'
+        let label = `${f.id.toLowerCase()}-${cleanPersona}`.slice(0, 58)
+        if (usedLabels.has(label)) label = `${label}-${idx + 1}`.slice(0, 64)
+        usedLabels.add(label)
+        try {
+          shots.push(b.addShot(label, f.shotBytes))
+        } catch (err) {
+          const msg = err?.message || String(err)
+          shotFailures.push({ findingId: f.id, label, reason: msg })
+          noScreenshotReason = `截图落盘失败：${msg}`
+        }
+      } else if (f.shotCaptureError) {
+        shotFailures.push({ findingId: f.id, reason: f.shotCaptureError })
+        noScreenshotReason = `截图采集失败：${f.shotCaptureError}`
+      } else {
+        noScreenshotReason = '本次探索未配置浏览器截屏回调（仅动作轨迹复现）'
       }
-      b.record(f.id, false, f.summary, { stepTriggered: f.stepTriggered, reproduced: f.reproduced }, shots, {
+
+      b.record(f.id, false, f.summary, { stepTriggered: f.stepTriggered, reproduced: f.reproduced, occurrences: f.occurrences }, shots, {
         page: `受控暴力探索（${f.persona}） · ${f.urlPath}`,
         verdict: f.verdict,
+        signature: f.signature,
+        ...(noScreenshotReason && !shots.length ? { noScreenshotReason } : {}),
         kind: '受控暴力探索硬伤',
         severity: f.reproduced ? 'P1 · 最小回放已稳定复现' : '观察项 · 单次触发未稳定复现',
-        basisRef: `受控只读暴力探索（seed=${seed}，最近 ${f.replaySteps.length} 步最小回放${f.reproduced ? '已复现' : '未复现'}）`,
+        basisRef: `受控只读暴力探索（seed=${seed}，最近 ${f.replaySteps.length} 步最小回放${f.reproduced ? '已复现' : '未复现'}，累计触发 ${f.occurrences} 次）`,
         expectedPlain: '用户在合法页面围栏内进行连点、边界乱填、刷新切换或空态操作时，页面不得白屏、溢出版心或抛出 JS/5xx 致命异常',
         actualPlain: f.fatal.join('；'),
         reason: f.reproduced
-          ? `由「${f.persona}」在第 ${f.stepTriggered} 步触发，经自动提取最后 ${f.replaySteps.length} 步从起始页独立回放再次稳定复现，确认存在前端或服务端稳定性缺陷。`
-          : `由「${f.persona}」在第 ${f.stepTriggered} 步偶发触发，自动最小回放未稳定复现，按降噪规则定性为「偶发观察」留档备查。`,
+          ? `由「${f.persona}」在第 ${f.stepTriggered} 步触发（累计 ${f.occurrences} 次），经自动提取最后 ${f.replaySteps.length} 步从起始页独立回放再次稳定复现，确认存在前端或服务端稳定性缺陷。`
+          : `由「${f.persona}」在第 ${f.stepTriggered} 步偶发触发（累计 ${f.occurrences} 次），自动最小回放未稳定复现，按降噪规则定性为「偶发观察」留档备查。`,
         repro: {
           preconditions: `打开起始页 ${new URL(entryUrl).pathname}（确定性种子 seed=${seed}，严格只读模式）`,
           steps: f.replaySteps
         }
       })
+      b.event('reproduce', { caseId: f.id, outcome: f.reproduced ? 'yes' : 'no' })
+      if (!f.reproduced) b.event('triage', { caseId: f.id, category: 'suspected' })
     }
   }
   b.finish('complete')
@@ -475,6 +550,8 @@ export async function runChaosSession({
     stopReason,
     fencePullbacks,
     blockedWrites,
+    telemetry,
+    shotFailures,
     findingsCount: findings.length,
     confirmedBugs: findings.filter(f => f.reproduced).length,
     observations: findings.filter(f => !f.reproduced).length

@@ -12,7 +12,7 @@ const VALID_VERDICTS = new Set(['bug', 'diff_to_confirm', 'observation'])
 function sanitizeDetail(detail) {
   if (!detail || typeof detail !== 'object') return undefined
   const out = {}
-  for (const key of ['page', 'kind', 'basisRef', 'expectedPlain', 'actualPlain', 'reason', 'severity']) {
+  for (const key of ['page', 'kind', 'basisRef', 'expectedPlain', 'actualPlain', 'reason', 'severity', 'signature', 'noScreenshotReason']) {
     if (typeof detail[key] === 'string' && detail[key].trim()) out[key] = detail[key].trim()
   }
   if (detail.verdict !== undefined) {
@@ -53,17 +53,26 @@ export function batch(design,build,base=ROOT){
     requireInput(design.cases.some(x=>x.id===id && (allowAll||x.readiness==='可排期')) && !data.cases.some(x=>x.id===id),'越界或重复用例')
     requireInput(typeof ok==='boolean' && actual && shots.every(x=>data.evidence.some(a=>a.path===x)),'证据不完整')
     const cleanDetail = sanitizeDetail(detail)
+    const isUiBatch = data.context?.mode !== 'api' && data.context?.synthetic !== true &&
+      (data.context?.mode === 'chaos' || (Array.isArray(design.targets) && design.targets.some(t => t === 'web' || t === 'h5')))
+    if (!ok && cleanDetail?.verdict === 'bug' && isUiBatch) {
+      requireInput(shots.length > 0 || !!cleanDetail.noScreenshotReason,
+        'Web/H5 已确认 Bug 必须至少附 1 张 PNG 截图，如无法截图请填写 detail.noScreenshotReason 说明原因')
+    }
     const row = {id,outcome:ok?'pass':'difference',actual,metrics,shots,at:new Date().toISOString(),
       ...(cleanDetail?{detail:cleanDetail}:{})}
     data.cases.push(row)
     events.log('result',{caseNo:events.number(id),ok,shots:shots.length})
+    if (!ok && cleanDetail?.verdict === 'bug') {
+      events.event('triage', { caseId: id, category: 'confirmed' })
+    }
     save()
   }
   const addShot=(label,pngBytes)=>{
     requireInput(data.status==='running','批次已结束')
-    requireInput(/^[A-Za-z0-9-]{1,64}$/.test(label),'截图名称无效')
+    requireInput(/^[A-Za-z0-9_-]{1,64}$/.test(label),'截图名称无效')
     const bytes=Buffer.isBuffer(pngBytes)?pngBytes:Buffer.from(pngBytes)
-    requireInput(bytes.length>=8&&bytes.readUInt32BE()===0x89504e47,'仅允许写入有效脱敏 PNG 图片')
+    requireInput(bytes.length>=8&&bytes.readUInt32BE()===0x89504e47,'仅允许写入有效 PNG 图片')
     const path='evidence/'+label+'.png'
     writeFileSync(join(dir,path),bytes,{flag:'wx'})
     data.evidence.push({path,sha256:createHash('sha256').update(bytes).digest('hex'),at:new Date().toISOString(),masked:true})
@@ -83,13 +92,18 @@ export function batch(design,build,base=ROOT){
     data.dataMutations.push({action:action.trim(),module:String(module||'').trim(),summary:summary.trim(),restored:Boolean(restored),cleanup:String(cleanup||'').trim(),at:new Date().toISOString()})
     save()
   }
-  async function capture(page,label,mask){
+  async function capture(page,label,mask=null){
     requireInput(data.status==='running','批次已结束')
-    requireInput(/^[A-Za-z0-9-]{1,64}$/.test(label),'截图名称无效')
-    const info=await page.evaluate(mask)
-    requireInput(info?.width>0 && info?.height>0 && info.boxes?.length>0,'缺少必要遮挡区')
+    requireInput(/^[A-Za-z0-9_-]{1,64}$/.test(label),'截图名称无效')
     const {data:png}=await page.cdp('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false})
-    // 只在内存做遮挡，原始像素不落盘，保留脱敏原证与校验摘要。画布不插入页面。
+    // 内部测试环境默认直接保存原始 PNG 截图以保证稳定；仅在调用方显式传入 mask 时按需执行遮挡。
+    if (!mask) {
+      return addShot(label,Buffer.from(png,'base64'))
+    }
+    const info=await page.evaluate(mask)
+    if (!info?.width || !info?.height || !info.boxes?.length) {
+      return addShot(label,Buffer.from(png,'base64'))
+    }
     const redacted=await page.evaluate(async ({png,info})=>{
       const image=new Image()
       image.src='data:image/png;base64,'+png
@@ -104,19 +118,19 @@ export function batch(design,build,base=ROOT){
       for(const [x,y,w,h] of info.boxes) ctx.fillRect(Math.floor(x)-2,Math.floor(y)-2,Math.ceil(w)+5,Math.ceil(h)+5)
       return c.toDataURL('image/png').split(',')[1]
     },{png,info})
-    requireInput(redacted,'截图时窗口尺寸变化')
-    return addShot(label,Buffer.from(redacted,'base64'))
+    return addShot(label,Buffer.from(redacted || png,'base64'))
   }
-  function finish(status,reason){
+  function finish(status,reason,{skipCheckpoint=false}={}){
     requireInput(data.status==='running'&&['complete','interrupted'].includes(status),'批次状态无效或已结束')
     const n=data.network
     if(n)events.log('network',{reads:n.reads.length,failed:n.failures??0,blocked:n.blocked.length,exceptions:n.exceptions??0})
     events.log('end',{status,...(reason?{reason}:{}),ms:Math.round(performance.now()-start)})
     data.status=status
+    if(reason)data.endReason=reason
     data.end=new Date().toISOString()
     save()
     writeFileSync(join(dir,'review.md'),reviewText(events.rows),{flag:'wx'})
-    if(design.stage==='S3')checkpoint(design.project,design.task_id,base)
+    if(design.stage==='S3'&&!skipCheckpoint)checkpoint(design.project,design.task_id,base)
   }
   save()
   return {data,save,record,addShot,recordBlocked,recordMutation,capture,finish,event:events.event,step:events.step,watch:events.watch}

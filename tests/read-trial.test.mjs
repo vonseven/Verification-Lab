@@ -37,7 +37,7 @@ const design={design_digest:'sample',trace:[{id:'A'}],cases:['可排期','待数
 const data={run:'one',design_digest:'sample',network:{probe:true,blocked:[],reads:[]},context:{},status:'complete',evidence:[{path:'s'}],
   cases:[{id:'T0',outcome:'pass',actual:'符合',shots:['s']}]}
 test('未执行、已阻塞和待确认均不进入已测分母',()=>{
-  assert.deepEqual(summarize(design,data).totals,{total:5,executed:1,pass:1,difference:0,blocked:2,pending:1,missed:1,p0Blocked:2})
+  assert.deepEqual(summarize(design,data).totals,{total:5,executed:1,pass:1,difference:0,blocked:2,envBlocked:0,envBlocksCount:0,pending:1,missed:1,p0Blocked:2})
 })
 test('同批、断点和重复结果不能冒充两轮通过',()=>{
   assert.throws(()=>compare({data,design},{data,design}))

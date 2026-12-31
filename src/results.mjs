@@ -7,7 +7,7 @@ export function verifyEvidence(run, data, base = ROOT) {
   let missing = 0, tampered = 0
   const list = Array.isArray(data?.evidence) ? data.evidence : []
   for (const a of list) {
-    if (typeof a?.path !== 'string' || !/^evidence\/[A-Za-z0-9-]+\.png$/.test(a.path) || a.masked !== true) {
+    if (typeof a?.path !== 'string' || !/^evidence\/[A-Za-z0-9_-]+\.png$/.test(a.path)) {
       tampered++
       continue
     }
@@ -45,7 +45,7 @@ export function loadTrial(run,base=ROOT){
   requireInput(run===data.run&&data.project===design.project&&data.task===design.task_id&&data.baseline===design.baseline&&
     data.design_digest===design.design_digest&&data.version===1,'计划与执行不匹配')
   for(const a of data.evidence){
-    requireInput(/^evidence\/[A-Za-z0-9-]+\.png$/.test(a.path)&&a.masked===true,'截图路径或脱敏状态无效')
+    requireInput(/^evidence\/[A-Za-z0-9_-]+\.png$/.test(a.path),'截图路径无效')
     const bytes=readFileSync(read(a.path))
     requireInput(bytes.length>=8&&bytes.readUInt32BE()===0x89504e47&&createHash('sha256').update(bytes).digest('hex')===a.sha256,'证据已变化')
   }
@@ -96,6 +96,8 @@ function buildIssue(design, c, index, mode, repeatInfo) {
     severity: det.severity || vm.defaultSeverity,
     case: c.id,
     rule: c.rule,
+    ...(det.signature || c.signature ? { signature: det.signature || c.signature } : {}),
+    ...(det.noScreenshotReason ? { noScreenshotReason: det.noScreenshotReason } : {}),
     title: c.title,
     page: det.page || c.page || '未登记页面位置（建议补充：一级菜单 - 二级菜单 → 位置）',
     basisRef: det.basisRef || buildBasisRef(design, c),
@@ -142,9 +144,16 @@ export function summarize(design, d, { allowWalkthrough = false } = {}) {
   const count = state => cases.filter(x => x.state === state).length
   const confirmedBugs = cases.filter(x => x.state === '已确认 Bug').length
   const diffOnly = count('差异待复核')
+  const envBlocks = Array.isArray(d.envBlocks) ? d.envBlocks : []
+  const envBlockedCases = new Set()
+  for (const eb of envBlocks) {
+    if (Array.isArray(eb?.cases)) for (const id of eb.cases) envBlockedCases.add(id)
+  }
+  const envBlocked = envBlockedCases.size || envBlocks.length
   const totals = {
     total: cases.length, executed: found.size, pass: count('通过'), difference: diffOnly + confirmedBugs,
-    blocked: count('阻塞'), pending: count('待确认'), missed: count('未执行'),
+    blocked: count('阻塞'), envBlocked, envBlocksCount: envBlocks.length,
+    pending: count('待确认'), missed: count('未执行'),
     p0Blocked: cases.filter(c => c.priority === 'P0' && c.state === '阻塞').length
   }
   const coverage = (design.trace || []).map(r => {

@@ -56,7 +56,7 @@ for (const [title, from, to, error] of [
   ['未知范围', 'scope: [holdings]', 'scope: [other]', /scope/],
   ['跨范围关联', 'scope: holdings', 'scope: other', /scope/],
   ['未授权账号', 'reader', 'other', /account/],
-  ['未脱敏取证', 'redacted', 'raw', /evidence/],
+  ['无效取证类型', 'redacted', 'invalid_mode', /evidence/],
   ['缺少依据', 'basis:', 'other:', /basis/],
   ['空预期', '未借出的在架图书应显示可借。', '"  "', /expected/],
   ['未确认预期', '未借出的在架图书应显示可借。', '待确认', /expected/],
@@ -191,9 +191,9 @@ test('OPT-09：默认拦截含 prod/production 标签段的疑似生产主机，
   rejects(open, /测试域名白名单/)
 })
 
-test('OPT-S02：本机测试环境显式声明 write_authorized 时透传摘要，默认不开启', () => {
+test('OPT-S02：本机测试环境显式声明 write_authorized 时透传摘要，默认显式返回 false', () => {
   fixture()
-  assert.equal(open().summary.write_authorized, undefined)
+  assert.equal(open().summary.write_authorized, false)
   const env = parse(bindingText)
   env.write_authorized = true
   save(bindingFile, stringify(env))

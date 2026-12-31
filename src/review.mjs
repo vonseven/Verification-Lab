@@ -124,5 +124,5 @@ export function publish(project, task, root = ROOT) {
   const folder = mkdtempSync(join(ensureDir(root,['runs']),'s3-'+project+'-'+task+'-'))
   for(const [name,body] of Object.entries(output)) writeFileSync(join(folder,name),body,{flag:'wx'})
   return { status:result.status,execution_enabled:false,executed:0,output:relative(root,folder).split('\\').join('/'),
-    rules:result.trace.length,examples:result.examples.length,cases:result.cases.length,counts:result.counts }
+    design_digest:result.design_digest,rules:result.trace.length,examples:result.examples.length,cases:result.cases.length,counts:result.counts }
 }

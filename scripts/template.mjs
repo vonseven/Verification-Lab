@@ -17,12 +17,12 @@ export const shipped=[
   'templates/web/plan.yaml','templates/web/test.example.yaml',
   'scripts/lab.mjs','scripts/report.mjs','scripts/template.mjs',
   'tests/s1.test.mjs','tests/s3.test.mjs','tests/read-trial.test.mjs','tests/template.test.mjs',
-  'tests/workspace-files.test.mjs','tests/v15-capabilities.test.mjs','tests/v16-chaos.test.mjs','tests/v17-plan-assist.test.mjs','tests/workspace.mjs','tests/junction.mjs'
+  'tests/workspace-files.test.mjs','tests/v15-capabilities.test.mjs','tests/v16-chaos.test.mjs','tests/v17-plan-assist.test.mjs','tests/v18-hardening.test.mjs','tests/workspace.mjs','tests/junction.mjs'
 ]
 export function manifest(root=ROOT){
   const lock=JSON.parse(readFileSync(inspect(root,['package-lock.json']),'utf8'))
   const packages=lock.packages,devDependencies={}
-  const clean={name:'verification-lab',version:'1.7.0',private:true,type:'module',
+  const clean={name:'verification-lab',version:'1.8.0',private:true,type:'module',
     scripts:{start:'node scripts/lab.mjs start',lab:'node scripts/lab.mjs',report:'node scripts/report.mjs',template:'node scripts/template.mjs',
       insights:'node scripts/insights.mjs',test:'node --test "tests/*.test.mjs"',check:'npm run test','check:junction':'node --test tests/junction.mjs'},
     devDependencies}
@@ -69,7 +69,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $base=(Get-Location).Path
-$zip=[IO.Compression.ZipFile]::Open((Join-Path $base 'Verification-Lab-1.7.0.zip'),'Create')
+$zip=[IO.Compression.ZipFile]::Open((Join-Path $base 'Verification-Lab-1.8.0.zip'),'Create')
 try{
   Get-ChildItem -LiteralPath (Join-Path $base 'Verification-Lab') -Recurse -Force -File | ForEach-Object {
     $entry=$_.FullName.Substring($base.Length+1).Replace('\','/')
@@ -78,7 +78,7 @@ try{
 }finally{$zip.Dispose()}
 `
     execFileSync('powershell.exe',['-NoLogo','-NonInteractive','-NoProfile','-Command',compress],{cwd:dir,windowsHide:true})
-    console.log(relative(ROOT,join(dir,'Verification-Lab-1.7.0.zip')))
+    console.log(relative(ROOT,join(dir,'Verification-Lab-1.8.0.zip')))
   }
   console.log(relative(ROOT,target))
 }

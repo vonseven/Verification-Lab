@@ -88,7 +88,7 @@ export function activity(project,task,fields,base=ROOT){
   append(ensureDir(base,['runs','activity']),row.at.slice(0,7)+'.jsonl',row)
 }
 
-// 脱敏归类失败原因，明确区分用户协议校验错误与框架代码内部未预期异常（internal_bug）
+// 归类失败原因，明确区分用户协议/策略拦截与框架代码内部未预期异常（internal_bug）
 export function classifyError(error){
   if(!error)return 'unknown'
   if(error.code==='ERR_MODULE_NOT_FOUND'||error.message==='maintenance')return 'env_unready'
@@ -96,21 +96,24 @@ export function classifyError(error){
   const msg=String(error.message||'')
   if(/digest|已变化|不匹配|计划与执行/.test(msg))return 'digest_drift'
   if(/缺失|移走|缺少文件|证据已变化|缺少/.test(msg))return 'missing_source'
-  if(/白名单|疑似生产|禁止|越界|事件流水标识相同|母版|符号链接|目录联接|穿越/.test(msg))return 'policy_guard'
-  if(/已结束|尚未记录|未绑定|未就绪|状态|环境/.test(msg))return 'state_mismatch'
-  if(/YAML|JSON|协议外|格式|必填|有效|标识|重复|正式用例|行|不合法/.test(msg))return 'input_schema'
+  if(/白名单|疑似生产|禁止|越界|事件流水标识相同|母版|符号链接|目录联接|穿越|重定向|阻断|安全路径|仅适用于|脱敏|masked|不允许/.test(msg))return 'policy_guard'
+  if(/已结束|尚未记录|未绑定|未就绪|状态|环境|完整批次/.test(msg))return 'state_mismatch'
+  if(/YAML|JSON|协议外|格式|必填|有效|标识|重复|正式用例|行|不合法|必须为|不能|互斥约束|死锁|维度数量|候选值|未知|截图/.test(msg))return 'input_schema'
   return 'unknown'
 }
 
-// 仅提取第一帧属于框架源码相对路径与行号（src/*.mjs:行号 或 scripts/*.mjs:行号），彻底剥离盘符、用户名与业务文本
+// 优先提取首个属于业务调用模块的框架源码相对路径与行号（跳过 src/config.mjs 校验包装帧），彻底剥离盘符与绝对路径
 export function extractSafeFrame(error){
   const stack=String(error?.stack||'')
+  let fallback=null
   for(const line of stack.split('\n')){
     const normalized=line.replace(/\\/g,'/')
     const m=/(?:^|[/(])((?:src|scripts)\/[A-Za-z0-9_.-]+\.mjs:\d+)/.exec(normalized)
-    if(m)return m[1]
+    if(!m)continue
+    if(!m[1].startsWith('src/config.mjs:'))return m[1]
+    if(!fallback)fallback=m[1]
   }
-  return 'unknown'
+  return fallback??'unknown'
 }
 
 // 仅在出错时按需写入本机 .local/logs/framework-errors-YYYY-MM.jsonl（平时 0 字节，单文件 2 MiB 上限，零业务文本）

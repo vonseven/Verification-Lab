@@ -98,6 +98,8 @@ function history(root,d){
         if(!Array.isArray(record.cases)||!samePlan(JSON.parse(text(file('plan.json'))),d))throw Error()
         const evCheck=verifyEvidence(e.name,record,root)
         if(!evCheck.ok)out.warning='存在声明附件缺失或已变化的历史批次，请先核查证据完整性。'
+        // 仅记录安全前置拦截且零执行的审计批，不把正常已审任务锁死在 interrupted
+        if(record.status==='interrupted'&&record.endReason==='guard'&&record.cases.length===0)continue
         trials.push({id:e.name,folder,time:Date.parse(record.start)||time,status:record.status,build:record.build,
           script:record.context?.script,executed:record.cases.length,evidenceOk:evCheck.ok})
       }else if(!trial&&record.task_id===d.task_id&&record.project===d.project&&
@@ -108,6 +110,8 @@ function history(root,d){
   }
   out.review=out.review?.folder
   out.trials=trials.length
+  const latestSingle=reports.filter(x=>x.ids.length===1).sort((a,b)=>b.time-a.time)[0]
+  if(latestSingle)out.single_report=latestSingle.folder
   trials.sort((a,b)=>b.time-a.time)
   const last=trials[0]
   if(!last)return out
@@ -152,7 +156,7 @@ export function progress(p,t,root=ROOT,override){
     if(!row.review)return at('publish')
     row.reviewed=prev.reviewed===d.design_digest
     if(phase==='interrupted')return at(phase)
-    if(row.reviewed&&prev.hint==='paused')return at('paused')
+    if(prev.hint==='paused')return at('paused')
     if(phase)return at(phase)
     if(!row.reviewed)return at('pending_review')
     const needsBrowser=d.targets.some(x=>x==='web'||x==='h5')
@@ -181,11 +185,11 @@ export function checkpoint(p,t,root=ROOT,marker,digest){
   if(marker!==undefined){
     requireInput(['reviewed','login','adapter','paused','resume'].includes(marker),'不支持的交接标记')
     requireInput(current.review&&safeDigest(digest)&&current.plan.digest===digest,'只能交接完整评审包，需匹配本次计划摘要')
-    requireInput(marker==='reviewed'||current.reviewed,'尚未记录用户对本版计划的评审')
+    requireInput(['reviewed','paused','resume'].includes(marker)||current.reviewed,'尚未记录用户对本版计划的评审')
     requireInput(!['login','adapter'].includes(marker)||current.environment==='binding_checked','本机测试环境尚未核验')
   }
   const reviewed=marker==='reviewed'||current.reviewed?current.plan.digest:null
-  const hint=marker?(['login','adapter','paused'].includes(marker)?marker:null):reviewed?prev.hint:null
+  const hint=marker?(['login','adapter','paused'].includes(marker)?marker:null):(prev.hint==='paused'||reviewed?prev.hint:null)
   const folder=ensureDir(root,statePath(p,t))
   inspect(folder,['state.json'],true)
   const save=data=>{

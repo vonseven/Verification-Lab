@@ -11,10 +11,11 @@ const normalizeLine = s => String(s ?? '').trim()
 const lineHash = s => createHash('sha256').update(normalizeLine(s)).digest('hex').slice(0, 16)
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-const TBD_RE = /(待定|待确认|待补充|待讨论|待沟通|另议|暂定|视情况|视具体情况|\bTBD\b|\bTODO\b|\?\?\?)/gi
+const TBD_RE = /(待定|待确认|待补充|待讨论|待沟通|另议|暂定|视情况|视具体情况|待[^，。；\n]{1,12}(?:明确|确认|拍板|确定|补充|评审|商定)|\bTBD\b|\bTODO\b|\?\?\?)/gi
 const VAGUE_RE = /(合理|尽量|尽快|及时|友好提示|适当|一般情况|大概|左右|流畅|美观|正常显示|正常展示)/g
 const VAGUE_EXPECTED_RE = /^(?:正常|成功|正常显示|操作成功|显示正常|无报错|符合预期|正常展示|展示正常|通过|正常加载|无异常|ok|pass)[。.!！]?$/i
 const NEGATIVE_HINT_RE = /(空值|为空|空白|空结果|无数据|不存在|异常|无效|非法|边界|极长|超长|上限|下限|越权|无权限|禁止|禁用|只读|重复|并发|失败|错误|报错|拦截|超时|过期|负数|零|0元|0条|跨租户|隔离)/
+const NEGATIVE_BOILERPLATE_RE = /(不作为[^，。；\n]{0,12}(?:判据|依据|标准)|无论(?:通过|成功)或失败|(?:通过|成功)与失败)/g
 const IMPERATIVE_LOCATOR_RE = /(\/\/\*\[@|div\s*>\s*|span\s*>\s*|input\[|button\.[a-zA-Z0-9_-]+|#[a-zA-Z0-9_-]+\s*>\s*)/
 
 const BOUNDARY_SIGNALS = [
@@ -385,10 +386,11 @@ export function lintPlan(project, taskId, root = ROOT) {
     }
     const formal = group.filter(c => c.origin !== '探索')
     if (formal.length > 0) {
-      const hasNegativeOrBoundary = formal.some(c =>
-        ['boundary', 'permission', 'ui_interaction'].includes(c.category) ||
-        NEGATIVE_HINT_RE.test([c.title, c.setup, ...(c.steps || []), c.expected].join(' '))
-      )
+      const hasNegativeOrBoundary = formal.some(c => {
+        if (['boundary', 'permission', 'ui_interaction'].includes(c.category)) return true
+        const cleaned = [c.title, c.setup, ...(c.steps || []), c.expected].join(' ').replace(NEGATIVE_BOILERPLATE_RE, '')
+        return NEGATIVE_HINT_RE.test(cleaned)
+      })
       if (!hasNegativeOrBoundary) {
         addWarn('missing_negative_or_boundary', `规则 ${ruleId} 当前仅有正向用例（${formal.length} 条），建议核对是否需补充空值/异常/边界或权限用例`, ruleId)
       }
@@ -544,6 +546,7 @@ export function scaffoldPlan(project, taskId, { merge = false, dryRun = false, r
   const addedCases = []
   const obsoleteRules = []
   const obsoleteExamples = []
+  const unalignedTraces = []
   const mode = existingPath ? 'merged' : 'created'
 
   if (!existingPath) {
@@ -656,6 +659,27 @@ export function scaffoldPlan(project, taskId, { merge = false, dryRun = false, r
       }
     }
 
+    // 检查既有 trace.lines 是否出现空行/越界或与更新后的 task basis 行号失配（避免隐藏错误延迟到只读阶段引爆）
+    for (const t of design.trace) {
+      if (!t?.rule || !ruleMap.has(t.rule)) continue
+      const curLines = Array.isArray(t.lines) ? t.lines : []
+      const invalidLines = curLines.filter(n => !Number.isInteger(n) || n < 1 || !lines[n - 1]?.trim())
+      const basisLines = parseBasisLines(ruleMap.get(t.rule)?.basis)
+      const sortedCur = [...new Set(curLines)].sort((a, b) => a - b)
+      const mismatch = basisLines.length > 0 && basisLines.join(',') !== sortedCur.join(',')
+      if (invalidLines.length || mismatch) {
+        unalignedTraces.push({ rule: t.rule, currentLines: curLines, basisLines, invalidLines })
+      }
+    }
+
+    if (unalignedTraces.length) {
+      const detail = unalignedTraces.map(u =>
+        `${u.rule}（当前 L[${u.currentLines.join(',')}]` +
+        (u.basisLines.length ? ` vs basis L[${u.basisLines.join(',')}]` : '') +
+        (u.invalidLines.length ? `，含空白/越界行 ${u.invalidLines.join('、')}` : '') + '）'
+      ).join('；')
+      todo.unshift(`以下既有规则的 trace.lines 尚未与最新需求/任务行号对齐，已保留旧基线快照（请核对并修正后运行 lint-plan）：${detail}`)
+    }
     if (obsoleteRules.length) todo.push(`以下旧规则已从 tasks/${taskId}.md 移除，已暂留待人工确认清理：${obsoleteRules.join('、')}`)
     if (obsoleteExamples.length) todo.push(`以下旧 Feature 实例已失效，请核实对应历史用例：${obsoleteExamples.map(x => `${x.caseId}(${x.example})`).join('、')}`)
     todo.push('增量合入仅刷新骨架与摘要，请结合 lab impact 复核受需求变更影响的既有预期后再评审')
@@ -665,7 +689,10 @@ export function scaffoldPlan(project, taskId, { merge = false, dryRun = false, r
   if (!dryRun) {
     ensureDir(root, ['projects', project, 'plans'])
     writeFileSync(join(root, 'projects', project, 'plans', taskId + '.yaml'), yamlText)
-    savePlanSnapshot(project, taskId, design, lines, summary, root)
+    // 仅在首次创建或合并后所有既有规则行号均已对齐时刷新本机基线快照，防止未对齐时冲毁旧 impact 基线
+    if (mode === 'created' || unalignedTraces.length === 0) {
+      savePlanSnapshot(project, taskId, design, lines, summary, root)
+    }
   }
 
   return {
@@ -677,6 +704,7 @@ export function scaffoldPlan(project, taskId, { merge = false, dryRun = false, r
     cases: design.cases.length,
     addedTraces,
     addedCases,
+    unalignedTraces,
     obsoleteRules,
     obsoleteExamples,
     todo,
@@ -1039,7 +1067,11 @@ export function loadPairwiseSpec(filePath, root = ROOT) {
   requireInput(ext === '.yaml' || ext === '.yml', 'Pairwise 规格文件仅支持 .json / .yaml / .yml')
   const doc = parseDocument(raw, { prettyErrors: false, stringKeys: true, uniqueKeys: true })
   requireInput(!doc.errors.length && !doc.warnings.length, 'Pairwise 规格 YAML 解析失败')
-  return doc.toJS({ maxAliasCount: 0 })
+  try {
+    return doc.toJS({ maxAliasCount: 0 })
+  } catch {
+    throw new InputError('Pairwise 规格 YAML 不允许使用锚点别名或存在非法结构')
+  }
 }
 
 export function generatePairwise(rawSpec, { format = 'json' } = {}) {
@@ -1120,6 +1152,7 @@ export function generatePairwise(rawSpec, { format = 'json' } = {}) {
   }
 
   const totalReachablePairs = uncovered.size
+  requireInput(totalReachablePairs > 0, '当前 exclude 互斥约束导致无任何合法组合可达（0 条可用组合），请检查并修正冲突规则')
   const rows = []
   const valUsage = ordered.map(f => new Array(f.values.length).fill(0))
 
@@ -1172,9 +1205,10 @@ export function generatePairwise(rawSpec, { format = 'json' } = {}) {
   })
 
   const fullCartesian = origFactors.reduce((acc, f) => acc * f.values.length, 1)
+  requireInput(cases.length > 0, '无法在当前 exclude 约束下构造合法组合行')
   const reductionPercent = fullCartesian > 0 ? Number((((fullCartesian - cases.length) / fullCartesian) * 100).toFixed(1)) : 0
   const coveredPairs = totalReachablePairs - uncovered.size
-  const pairCoverage = totalReachablePairs > 0 ? Number(((coveredPairs / totalReachablePairs) * 100).toFixed(1)) : 100
+  const pairCoverage = totalReachablePairs > 0 ? Number(((coveredPairs / totalReachablePairs) * 100).toFixed(1)) : 0
 
   let rendered = null
   const escPipe = s => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')

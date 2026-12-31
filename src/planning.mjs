@@ -51,7 +51,7 @@ function sources(root, project, task) {
 
 // 使用官方编译结果关联示例行。支持单文件或多份 Feature 原件，只返回稳定编号、文件名、场景名与行号。
 function examples(featureList) {
-  const ids = new Set(), result = []
+  const idOrigins = new Map(), result = []
   for (const item of featureList) {
     let seq = 0
     const messages = generateMessages(item.raw, item.name, 'text/x.cucumber.gherkin+plain',
@@ -63,10 +63,18 @@ function examples(featureList) {
       for (const { rule, scenario } of children) {
         if (rule) visit(rule.children)
         if (!scenario) continue
-        const tags = scenario.tags.map(t => t.name.slice(1)).filter(t => /^[\w.-]+-\d+$/.test(t))
+        const allTags = scenario.tags.map(t => t.name.slice(1))
+        const tags = allTags.filter(t => /^[\w.-]+-\d+$/.test(t))
+        requireInput(tags.length <= 1, 'Feature 场景存在多个标准编号标签（@' + tags.join('、@') + '），见 ' + item.name + ' 第 ' + scenario.location.line + ' 行')
         const id = tags[0] ?? 'L' + scenario.location.line
-        requireInput(tags.length <= 1 && !ids.has(id), 'Feature 场景编号重复或不唯一，见 ' + item.name + ' 第 ' + scenario.location.line + ' 行')
-        ids.add(id)
+        if (idOrigins.has(id)) {
+          const prev = idOrigins.get(id)
+          const nonStdHint = !tags.length && allTags.length
+            ? `（提示：场景标签 @${allTags.join('、@')} 不符合 @前缀-纯数字 规范，已回退按行号 ${id} 编号）`
+            : ''
+          requireInput(false, `Feature 场景编号重复或不唯一（${id}）：${item.name} 第 ${scenario.location.line} 行 与 ${prev.source} 第 ${prev.line} 行冲突${nonStdHint}`)
+        }
+        idOrigins.set(id, { source: item.name, line: scenario.location.line })
         scenarios.set(scenario.id, { id, title: scenario.name?.trim() || '', source: item.name, line: scenario.location.line, count: 0 })
         for (const group of scenario.examples) {
           requireInput(group.tableBody.length, 'Feature 示例表没有数据行（' + item.name + '）')

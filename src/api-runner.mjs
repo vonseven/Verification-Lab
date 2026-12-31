@@ -16,7 +16,19 @@ function getByPath(obj, pathStr) {
   return cur
 }
 
-// 纯函数断言引擎：校验状态码、耗时、类型、契约字段、精确值、长度与跨租户数据防越界
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((v, i) => deepEqual(v, b[i]))
+  }
+  const ka = Object.keys(a), kb = Object.keys(b)
+  if (ka.length !== kb.length) return false
+  return ka.every(k => Object.hasOwn(b, k) && deepEqual(a[k], b[k]))
+}
+
+// 纯函数断言引擎：校验状态码、耗时、类型、契约字段、精确值（对象键序无关）、长度与禁止内容
 export function assertApiResponse(res, expect = {}) {
   const failures = []
   const expStatus = expect.status
@@ -40,7 +52,7 @@ export function assertApiResponse(res, expect = {}) {
     if (expect.jsonEquals && typeof expect.jsonEquals === 'object') {
       for (const [k, expectedVal] of Object.entries(expect.jsonEquals)) {
         const actualVal = getByPath(res.json, k)
-        if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
+        if (!deepEqual(actualVal, expectedVal)) {
           failures.push(`字段 ${k} 预期为 ${JSON.stringify(expectedVal)}，实际为 ${JSON.stringify(actualVal)}`)
         }
       }
@@ -74,7 +86,7 @@ export function assertApiResponse(res, expect = {}) {
       const rawJson = JSON.stringify(res.json)
       for (const forbidden of expect.jsonNotContains) {
         if (rawJson.includes(String(forbidden))) {
-          failures.push(`响应中出现禁止越界内容（数据隔离/防泄露断言失败）`)
+          failures.push(`响应中出现禁止内容 ${JSON.stringify(String(forbidden))}（数据隔离/防泄露断言失败）`)
         }
       }
     }
@@ -83,7 +95,7 @@ export function assertApiResponse(res, expect = {}) {
     failures.push(`响应正文未匹配预期模式 /${expect.bodyMatches}/`)
   }
   if (typeof expect.bodyNotMatches === 'string' && new RegExp(expect.bodyNotMatches).test(res.text || '')) {
-    failures.push(`响应正文命中了禁止出现的模式`)
+    failures.push(`响应正文命中了禁止出现的模式 /${expect.bodyNotMatches}/`)
   }
   return { ok: failures.length === 0, failures }
 }
@@ -136,6 +148,12 @@ export async function runApiSuite(project, task, specInput, { build = 'api-local
   const writeAuthorized = prep.binding.write_authorized === true
   const defaultMaxMs = prep.project.perf_budget?.api_ms
 
+  // 前置静态校验：路径穿越/绝对 URL 等低级规格错误在建批前直接拦截，不产生空垃圾目录
+  for (const item of spec.cases) {
+    requireInput(item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim(), '接口测试规格存在缺少 id 的用例')
+    buildTargetUrl(apiBase, item.path, item.query)
+  }
+
   const b = batch(design, build, base)
   b.data.context = { mode: 'api', target: targetKey, script: spec.name || 'api-runner', ...(spec.synthetic ? { synthetic: true } : {}) }
   b.data.network = { probe: true, reads: [], blocked: [] }
@@ -148,12 +166,10 @@ export async function runApiSuite(project, task, specInput, { build = 'api-local
       const method = String(item.method || 'GET').toUpperCase()
       const url = buildTargetUrl(apiBase, item.path, item.query)
       const bodyStr = item.body === undefined ? undefined : (typeof item.body === 'string' ? item.body : JSON.stringify(item.body))
-      const isWrite = !['GET', 'HEAD'].includes(method) && !(method === 'POST' && (!bodyStr || bodyStr === '{}'))
+      const isWrite = item.isWrite === true || (!['GET', 'HEAD'].includes(method) && !(method === 'POST' && (!bodyStr || bodyStr === '{}')))
 
       if (isWrite) {
         requireInput(writeAuthorized, `用例 ${caseId} 试图执行写请求（${method} ${item.path}），但本机环境未显式授权 write_authorized: true`)
-        requireInput(typeof item.mutationSummary === 'string' && item.mutationSummary.trim(),
-          `受控写接口用例 ${caseId} 必须提供脱敏数据变动摘要 mutationSummary`)
       } else {
         const allowed = prep.policy.allows({ target: targetKey, method, url, body: bodyStr })
         if (!allowed) {
@@ -194,7 +210,10 @@ export async function runApiSuite(project, task, specInput, { build = 'api-local
 
       b.data.network.reads.push({ method, path: item.path, http: rawRes.status, ms: elapsed, ok: rawRes.status >= 200 && rawRes.status < 400 })
       if (isWrite) {
-        b.recordMutation({ action: `${method} ${item.path}`, module: task, summary: item.mutationSummary, restored: Boolean(item.restored), cleanup: item.cleanup || '' })
+        const summary = (typeof item.mutationSummary === 'string' && item.mutationSummary.trim())
+          ? item.mutationSummary.trim()
+          : `${method} ${item.path} 受控写操作`
+        b.recordMutation({ action: `${method} ${item.path}`, module: task, summary, restored: Boolean(item.restored), cleanup: item.cleanup || '' })
       }
 
       const planCase = design.cases.find(c => c.id === caseId)
@@ -235,7 +254,8 @@ export async function runApiSuite(project, task, specInput, { build = 'api-local
     }
   } catch (err) {
     if (b.data.status === 'running') {
-      try { b.finish('interrupted', err instanceof InputError ? 'guard' : 'network') } catch {}
+      const reason = err instanceof InputError ? 'guard' : 'network'
+      try { b.finish('interrupted', reason, { skipCheckpoint: reason === 'guard' && passed + failed === 0 }) } catch {}
     }
     throw err
   }

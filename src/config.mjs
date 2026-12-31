@@ -125,6 +125,15 @@ export function listProjects(base = ROOT) {
     .map(e => e.name).sort()
 }
 
+export function listPendingProjects(base = ROOT) {
+  const projects = inspect(base, ['projects'], true, true)
+  if(!projects) return []
+  return readdirSync(projects, { withFileTypes: true })
+    .filter(e => e.isDirectory() && isId(e.name) &&
+      !inspect(projects, [e.name, 'project.yaml'], true))
+    .map(e => e.name).sort()
+}
+
 // 逐段创建框架目录，结果目录或项目根目录缺失时也可从空目录开始。
 export function ensureDir(base, segments) {
   for(const name of segments){

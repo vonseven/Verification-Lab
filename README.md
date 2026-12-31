@@ -1,4 +1,4 @@
-# Verification Lab · V1.7.0 综合验证测试母版
+# Verification Lab · V1.8.0 综合验证测试母版
 
 **直接复制整个母版文件夹，打开副本即可使用。** WorkBuddy、Codex 等 AI 先读 [START_HERE.md](START_HERE.md) 和 [AGENTS.md](AGENTS.md)，然后在当前目录执行 `node scripts/lab.mjs start --json`。首次自动准备依赖，无须打包、解压或再建一层目录。
 
@@ -6,11 +6,13 @@
 
 即使复制时带上隐藏的 .git，已登记母版的副本仍可原地使用。副本会保留 Git 历史和远端配置，不要在其中提交、同步或推送。经授权的 PC Web 测试仅用 Ego。离线设计不需要先登录。
 
-**V1.7.0 升级要点**：全面增强「输入资料 → 测试计划（S3）」确定性辅助与质量门禁引擎（[plan-assist.mjs](src/plan-assist.mjs)），零新增第三方依赖：
-- **一次全量体检（`lab lint-plan`）**：吸收 `gherkin-lint` / `spec-kit /clarify` 思想，不再遇错即停，一次吐出全部结构阻断错误（精确列出漏映射的 Feature 实例 key）与质量建议（模糊预期、`basis` 与 `trace.lines` 行号漂移、缺少异常/边界用例、含待定词却标可排期等）。
-- **机械骨架生成与安全增量合并（`lab scaffold-plan [--merge]`）**：吸收 `spec-kit-bdd` / `OpenSpec` 增量思路，一键生成带正确摘要与 Feature 一一映射的 `plan.yaml` 骨架；迭代加需求时 `--merge` 原样保留旧用例与编号，仅增量补齐新规则/新 Feature 并提示已废止旧项。
-- **规则级变更影响与行号平移（`lab impact [--rebase-lines]`）**：吸收 `Doorstop` Suspect Links 思想，结合 `requirements/_history/` 与本机规则行快照精准区分「未受影响 / 仅行号平移 / 实质变更 Suspect」，支持安全自动平移未变规则的行号并精确点名受波及用例，严禁在存在实质变更时静默跳过评审。
-- **长 PRD 拆解视图与两两正交组合（`lab inspect-req` + `lab pairwise`）**：本地显式查看章节切片、待定/模糊词与边界线索（不破坏 `intake` 脱敏边界）；内置零依赖 Microsoft `PICT` 风格 All-Pairs 组合压缩引擎，直出 Markdown 决策表或 Gherkin `例子:` 表格。
+**V1.8.0 升级要点（基于 B03 300+ 步实测全面加固 & 内部环境轻量化简化）**：零新增第三方依赖（继续严守 `@cucumber/gherkin`、`ajv`、`yaml` 三依赖白名单）：
+- **内部环境去脱敏摩擦，优先保障稳定性**：`capture` 截图默认直存原始 PNG（无需强制 Canvas 遮挡重绘），`walkthrough-record` 导入截图不再强制要求 `masked=true`，`task.schema.json` 支持 `evidence: raw | redacted`，截图文件名放宽支持下划线；同时对真实 Web/H5 确认 Bug 强制校验“至少附 1 张有效 PNG 或显式填写 `noScreenshotReason`”（API 测试无需截图）。
+- **受控暴力探索与健康探针 4 项核心修复**：① 路径围栏升级为路径段边界匹配、`page.route` 升级为严格 `URL.origin` 同源校验（防兄弟路径/同前缀假域名绕过）；② 截图标签自动归一化并消除静默吞异常（落盘失败显式记账 `shotFailures`）；③ 健康探针按异常名称和原子故障类型独立生成签名（防同错拆多、异错折叠与组合误熔断），并落盘 `telemetry`（总步数/点击数/跳过危险控件数）；④ 跨批采用稳定签名 ID（`CHAOS-<sha6>`）+ 自动补记 `triage`/`reproduce` 事件（修复 `diff-reports` 错判持续项与 `insights` 统计归零）。
+- **规划与组合引擎 3 项加固**：① `pairwise` 互斥约束全死锁（0 可达组合）直接报错拦截，杜绝 `100%` 虚报，YAML 别名报错精确提示；② `scaffold-plan --merge` 自动检出并汇报未对齐的旧 `trace.lines`（存在未对齐时保留旧 `plan-snapshots` 基线防冲毁）；③ 多 `.feature` 撞号同时点名冲突双方文件与非标准 `@标签`，`ingest` 透传 `intake_warning`，优化 `inspect-req` 待定词与 `lint-plan` 负向词表精度。
+- **统计口径、API 契约与诊断体验全面齐备**：① 实测环境阻塞（`envBlocks`）独立计入 `totals.envBlocked`、`reports/INDEX.md` 与 `diff-reports`；② `project-report` 补全独立暴力探索附录与未规划模块列表，`INDEX.md` 收录对比文档并如实标注含图份数与幂等 `changed`；③ `api-run` 支持键序无关深度 `jsonEquals`、静态路径越界前置零残批拦截、安全红线留审计批不误改任务状态、及用例级显式 `isWrite: true`；④ 故障日志 `extractSafeFrame` 跳过 `config.mjs` 包装帧直指真实业务模块并补全 `classifyError`；⑤ 支持未评审 `handoff paused/resume`（严格维持 `reviewed: null`）、`plan` 直接回传 `design_digest`、`preflight` 显式输出 `write_authorized`、`lab list` 提示待补 `project.yaml` 入口。
+
+**V1.7.0 能力延续**：S3 规划辅助与分析引擎（[plan-assist.mjs](src/plan-assist.mjs) + `inspect-req` / `scaffold-plan [--merge]` / `lint-plan` / `impact [--rebase-lines]` / `pairwise`）。
 
 **V1.6.0 能力延续**：物理隔离、锁定严格只读的受控人格暴力探索引擎（[chaos.mjs](src/chaos.mjs) + `lab chaos-personas` / `lab chaos-check`）——四重只读/围栏/熔断/隔离护栏 + 4 类实用“瞎用”人格 + 最近 5 步自动最小回放定性。
 

@@ -141,7 +141,7 @@ if (issues.length) {
       '- **如何复现**：',
       '  - 前置条件：' + x.setup,
       ...(x.steps || []).map((s, i) => '  ' + (i + 1) + '. ' + s),
-      '- **核实证据**：' + evLinks, ''
+      '- **核实证据**：' + (evLinks || (x.noScreenshotReason ? '无截图（原因：' + x.noScreenshotReason + '）' : '无截图附件（页面观察记录）')), ''
     )
   }
 } else {
@@ -154,11 +154,11 @@ write('result.json', JSON.stringify({ ...r, conclusion, limits }, null, 2))
 
 // 2. 测试报告.md
 const md = [
-  '# ' + r.title, '', conclusion, '', env, '',
+  '# ' + r.title, '', conclusion, '', modeBanner + ' ｜ ' + env, '',
   isSingle
     ? '计划 ' + t.total + ' 条，本轮执行 ' + t.executed + ' 条，通过 ' + t.pass + ' 条，问题合计 ' + t.difference + ' 条（已确认 Bug ' + bugsCount + ' 项、差异待确认 ' + diffConfirmCount + ' 项）。'
     : '计划 ' + t.total + ' 条，首轮执行 ' + t.executed + ' 条，通过 ' + t.pass + ' 条，差异 ' + t.difference + ' 条（已确认 Bug ' + bugsCount + ' 项）。复跑通过 ' + q.pass + ' 条，两轮状态一致 ' + r.stable + ' 条。',
-  '阻塞 ' + t.blocked + ' 条（其中 P0 共 ' + t.p0Blocked + ' 条），待确认 ' + t.pending + ' 条，其他未执行 ' + t.missed + ' 条。', '',
+  '计划阻塞 ' + t.blocked + ' 条（其中 P0 共 ' + t.p0Blocked + ' 条），实测环境阻塞 ' + (t.envBlocked ?? 0) + ' 条，待确认 ' + t.pending + ' 条，其他未执行 ' + t.missed + ' 条。', '',
   '[交互报告](报告.html) · [差异与缺陷清单](缺陷清单.md) · [结构化结果](result.json) · [计划快照](' + file(0, 'plan.json') + ')', ''
 ]
 if (issues.length) {
@@ -227,7 +227,7 @@ const issueCardsHtml = issues.map(x => {
     '</div>' +
     '<div class="box box-why"><h4>为什么算差异（判定说明）</h4><p>' + esc(x.reason) + '</p><p class="sub"><b>复现状态：</b>' + esc(x.reproduction) + '</p></div>' +
     '<div class="box box-repro"><h4>如何复现</h4><p><b>前置条件：</b>' + esc(x.setup) + '</p><ol>' + (x.steps || []).map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></div>' +
-    (photos ? '<div class="gallery">' + photos + '</div>' : '<p class="sub">无截图附件（页面交互观察记录）</p>') +
+    (photos ? '<div class="gallery">' + photos + '</div>' : '<p class="sub">' + esc(x.noScreenshotReason ? '无截图附件（原因：' + x.noScreenshotReason + '）' : '无截图附件（页面交互观察记录）') + '</p>') +
     '</article>'
 }).join('')
 
@@ -271,8 +271,8 @@ const htmlRows = cases.map(c => {
 }).join('')
 
 const cards = isSingle
-  ? [['计划', t.total], ['本轮已执行', t.executed], ['通过', t.pass], ['已确认 Bug', bugsCount], ['差异待确认', diffConfirmCount], ['阻塞', t.blocked], ['未执行', t.missed + t.pending]]
-  : [['计划', t.total], ['首轮通过', t.pass + '/' + t.executed], ['复跑通过', q.pass + '/' + q.executed], ['已确认 Bug', bugsCount], ['差异待确认', diffConfirmCount], ['阻塞', t.blocked], ['未覆盖', t.missed + t.pending]]
+  ? [['计划', t.total], ['本轮已执行', t.executed], ['通过', t.pass], ['已确认 Bug', bugsCount], ['差异待确认', diffConfirmCount], ['计划/环境阻塞', `${t.blocked}/${t.envBlocked ?? 0}`], ['未执行', t.missed + t.pending]]
+  : [['计划', t.total], ['首轮通过', t.pass + '/' + t.executed], ['复跑通过', q.pass + '/' + q.executed], ['已确认 Bug', bugsCount], ['差异待确认', diffConfirmCount], ['计划/环境阻塞', `${t.blocked}/${t.envBlocked ?? 0}`], ['未覆盖', t.missed + t.pending]]
 
 write('报告.html', '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\' file:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">' +
@@ -327,6 +327,7 @@ const published = publishToReports(dir, {
   build: r.build,
   totals: t,
   confirmedBugs: bugsCount,
+  envBlocks,
   issues,
   cases,
   runs
